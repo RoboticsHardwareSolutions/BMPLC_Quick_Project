@@ -21,7 +21,7 @@
 
   Режим Bridge на остальных интерфейсах/платах на реальных устройствах проверим позже на стенде:
   - can Bridge на G0B1 (FDCAN1 PB8/PB9) с адаптером стенда [iface.canbus]
-  - драйвер rhs_hal_can_fdcan.c для G0B1: прием/передача, IRQ TIM16_FDCAN_IT0, SCE (bus-off, error passive), битрейты от PCLK1
+  - драйвер rhs_hal_fdcan.c для G0B1: прием/передача, IRQ TIM16_FDCAN_IT0, SCE (bus-off, error passive), битрейты от PCLK1
   - rs232/rs485 Bridge на XL и M с адаптерами [iface.rs232] / [iface.rs485], смена baud из line coding хоста —
 
 
