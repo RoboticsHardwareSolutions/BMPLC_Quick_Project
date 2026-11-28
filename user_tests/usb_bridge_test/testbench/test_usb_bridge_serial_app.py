@@ -19,7 +19,7 @@ import usb_bridge_hw as hw
 
 serial = pytest.importorskip("serial")
 
-pytestmark = hw.requires_hw
+pytestmark = [hw.requires_hw, pytest.mark.profile_usb]
 
 RX_TIMEOUT_S = 2.0
 

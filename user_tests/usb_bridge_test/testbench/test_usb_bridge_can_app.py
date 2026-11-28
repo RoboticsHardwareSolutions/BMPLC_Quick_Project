@@ -29,7 +29,7 @@ RX_TIMEOUT_S = 1.0
 CONTROL_ID = 0x7FF
 BURST_ID = 0x100
 
-pytestmark = hw.requires_hw
+pytestmark = [hw.requires_hw, pytest.mark.profile_can]
 
 
 @pytest.fixture(scope="module", autouse=True)

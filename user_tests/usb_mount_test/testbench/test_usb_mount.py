@@ -34,10 +34,10 @@ MOUNT_TIMEOUT_S = 8.0  # enumeration after the bridge starts or the cable is bac
 STOP_TIMEOUT_S = 20.0  # stopping joins the USB and bridge threads
 POLL_S = 0.2
 
-pytestmark = pytest.mark.skipif(
+pytestmark = [pytest.mark.skipif(
     not hil_available(),
     reason="usb_mount tests need RTT: set PLC_TYPE (HIL stand) or JLINK_SERIAL and MCU",
-)
+), pytest.mark.profile_usb]
 
 requires_usb_host = pytest.mark.skipif(
     not USB_HOST, reason="the board's USB must be plugged into this host: HIL stand or USB_MOUNT_HOST=1"

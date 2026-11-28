@@ -7,7 +7,7 @@ import pytest
 
 import usb_bridge_hw as hw
 
-pytestmark = hw.requires_rtt
+pytestmark = [hw.requires_rtt, pytest.mark.profile_usb]
 
 NO_ETH = "not supported on this board: no Ethernet"
 NO_UART = "not supported on this board: no UART"

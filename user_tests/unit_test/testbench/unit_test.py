@@ -50,7 +50,13 @@ def test_on_target_unit_tests(plc):
             "in for Debug/SELFTEST builds, see thirdparty/rhs/cmake/rhs.cmake)"
         )
 
-    reports = [run_unit_test(plc, name) for name in names]
+    reports = []
+    print()  # pytest's `-s` test-id line has no trailing newline -- start our own output below it
+    for name in names:
+        report = run_unit_test(plc, name)
+        reports.append(report)
+        print(f"{'PASS' if report.ok else 'FAIL'} {name} (passes={report.passes}, failures={report.failures})")
+
     failed = [r for r in reports if not r.ok]
     if failed:
         details = "\n\n".join(

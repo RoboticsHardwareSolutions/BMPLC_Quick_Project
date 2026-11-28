@@ -1,8 +1,8 @@
+- Cоздать кастомную проишвку для SLCAN CANable с целью сформировать реальный тестер скорости SLCAN и проверки real time 
 - проверить результат тестов многократных в корне проекта 
 - __FILE__ of rhs_assert / runit relative to the repo: shorter strings in the flash  add_compile_options(-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=)
 
 - rhs_hal_i2c.c это ад летящий на крыльях ночи надо что то придумать с инициализацией GPIO
-- создать отдельный workflow hil
 - добавить rlibhelper и отформатировать весь код 
 - переделать стили страницы с IO 
 - заменить все вызовы где уместно с printf на RLOG это создаст гарантированно потокобезопасный вывод данных что важно для проведения тестов ! когда вывод может быть нарущен
@@ -11,13 +11,10 @@
 - set(RHS_TEST_EEPROM OFF) - для XL выключен и не проверен ! 
 - удалить deprecated option из rhs.cmake 
 
-- разделить user_tests на несколько отдельных прошивок вместо одной со всеми тестами сразу:
-  память уже на пределе (RAM BMPLC_M ~97% при debug-сборке со всеми тестами), а конфликты
-  между тестами/сервисами в одной прошивке уже реально случались — например can_hal_test
-  напрямую дёргает rhs_hal_can, и при включённом USB (CDC NET) на BMPLC_M реальная передача
-  по CAN подвешивала всю плату намертво (shared SRAM CAN/USB на STM32F103, RM0008); сейчас
-  спасает только ручной scratch toolchain с выключенными USB/can_open для одноразовой
-  проверки — нужен нормальный механизм (несколько прошивок/профилей тестов), а не это
+- [done] разделить user_tests на несколько отдельных прошивок (TEST_PROFILE=core/can/usb,
+  toolchains/test_profile.cmake) + отдельный workflow hil (.github/workflows/hil.yml) +
+  локальный раннер (Taskfile.yml, go-task) — см. README.md "Test profiles (TEST_PROFILE)
+  and the local task runner"
 
   Режим Bridge на остальных интерфейсах/платах на реальных устройствах проверим позже на стенде:
   - can Bridge на G0B1 (FDCAN1 PB8/PB9) с адаптером стенда [iface.canbus]
@@ -25,7 +22,8 @@
   - rs232/rs485 Bridge на XL и M с адаптерами [iface.rs232] / [iface.rs485], смена baud из line coding хоста —
 
 
-запусти полный набор тестов 5 раз с сохраниением результата в файл в корне проекта 
+- [done] запусти полный набор тестов 5 раз с сохранением результата в файл в корне проекта
+  — `task test:matrix:repeat COUNT=5` (пишет test-matrix-results.md)
 
 
 

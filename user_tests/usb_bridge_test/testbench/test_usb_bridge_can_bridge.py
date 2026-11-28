@@ -30,11 +30,11 @@ import usb_bridge_hw as hw
 
 can = pytest.importorskip("can")
 
-pytestmark = pytest.mark.skipif(
+pytestmark = [pytest.mark.skipif(
     os.environ.get("PLC_TYPE") != "BMPLC_XL",
     reason="CAN Bridge E2E needs the HIL stand's [iface.canbus] adapter; BMPLC_XL only -- "
     "BMPLC_M rejects CAN Bridge (see test_usb_bridge_cli.py)",
-)
+), pytest.mark.profile_can]
 
 BITRATE = 500000
 RX_TIMEOUT_S = 1.0

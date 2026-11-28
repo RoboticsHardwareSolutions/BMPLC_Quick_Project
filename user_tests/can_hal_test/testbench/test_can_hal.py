@@ -49,18 +49,22 @@ from conftest import hil_available
 
 can = pytest.importorskip("can")
 
-pytestmark = pytest.mark.skipif(
-    not hil_available(),
-    reason="can_hal tests need RTT: set PLC_TYPE (HIL stand) or JLINK_SERIAL and MCU",
-)
+pytestmark = [
+    pytest.mark.skipif(
+        not hil_available(),
+        reason="can_hal tests need RTT: set PLC_TYPE (HIL stand) or JLINK_SERIAL and MCU",
+    ),
+    pytest.mark.profile_can,
+]
 
 REQUIRES_REAL_TRAFFIC = pytest.mark.skipif(
     os.environ.get("PLC_TYPE") != "BMPLC_XL" and not os.environ.get("CAN_HAL_ALLOW_M_TRAFFIC"),
     reason="real CAN traffic on BMPLC_M can hang the MCU solid: bxCAN and USB share SRAM on "
-    "STM32F103 (RM0008) and USB CDC NET is always up on this board -- see the module "
-    "docstring. BMPLC_XL only, unless CAN_HAL_ALLOW_M_TRAFFIC=1 is set -- a deliberate "
-    "escape hatch for one-off verification against an M build with USB/can_open compiled "
-    "out (e.g. toolchains/plc_m_canhal_oneoff.cmake), not for the board's normal firmware.",
+    "STM32F103 (RM0008) and USB CDC NET is always up on this board's normal (TEST_PROFILE=full) "
+    "firmware -- see the module docstring. BMPLC_XL only, unless CAN_HAL_ALLOW_M_TRAFFIC=1 is "
+    "set -- Taskfile.yml/hil.yml set it automatically when flashing the TEST_PROFILE=can "
+    "firmware (toolchains/test_profile.cmake), which turns RHS_SERVICE_USB_CDC_NET off on M; "
+    "set it by hand only when testing a TEST_PROFILE=can M build outside Task/CI.",
 )
 
 BITRATE = 500000
