@@ -241,10 +241,13 @@ path, and the daemon is the only process allowed to hold the bench's serial port
 import os
 import pytest
 
-pytestmark = pytest.mark.skipif(
-    not os.environ.get("PLC_TYPE"),
-    reason="HIL tests require hardware: set PLC_TYPE=BMPLC_M|BMPLC_XL",
-)
+pytestmark = [
+    pytest.mark.skipif(
+        not os.environ.get("PLC_TYPE"),
+        reason="HIL tests require hardware: set PLC_TYPE=BMPLC_M|BMPLC_XL",
+    ),
+    pytest.mark.profile_core,  # or profile_can / profile_usb -- see "Test profiles" below
+]
 
 def test_out0_reaches_bench(plc, tb_client, tb_labels, io_config):
     plc.set_out(0, True)
@@ -252,6 +255,12 @@ def test_out0_reaches_bench(plc, tb_client, tb_labels, io_config):
     assert tb_labels.decode_inputs(bits)[f"PLC_{io_config.short}_OUT0"] is True
     plc.set_out(0, False)
 ```
+**Don't skip the `profile_*` marker.** `task test:pytest`/CI filter HIL tests by it
+(`pytest -m profile_<name>`, see "Test profiles" below); a new test file with no
+`profile_*` mark only ever runs under `TEST_PROFILE=full`, which Task/CI never use for
+BMPLC_M — it would be collected but silently never executed in CI. Pick whichever of
+`profile_core`/`profile_can`/`profile_usb` matches the `RHS_TEST_*`/`RHS_SERVICE_*` flags
+your `target/<name>.c` needs (see the table in "Test profiles" below for what's on in each).
 For dynamic, per-pin parametrization derived from `testbench.toml` (rather than
 hardcoding pin numbers), see `pytest_generate_tests` in
 `user_tests/io_test/testbench/io_test.py` — `pytest.mark.parametrize` can't read
@@ -276,8 +285,8 @@ the power-on/off step, e.g. if the board is already powered some other way).
 The device tests registered with the `runit` pass/fail framework (above) —
 `user_tests/{eeprom_test,memmng_test,records_test,flash_ex_test}/`, exposed as RTT CLI
 commands like `mem_test`/`eeprom_test` — are also run by
-`.github/workflows/unit_tests.yml` in CI via a `bml rtt` bash script. `user_tests/
-unit_test/testbench/unit_test.py` is the local-pytest equivalent of that same CI
+`.github/workflows/hil.yml`'s `task test:runit` step in CI. `user_tests/
+unit_test/testbench/unit_test.py` is the pytest equivalent of that same CI
 step, reusing the HIL harness's `plc` fixture (flash + RTT) instead of shelling out
 to `bml`: it sends `?` over RTT, discovers every CLI command whose name contains
 `_test`, runs each, and asserts each one's `runit_report()` line shows zero
@@ -296,3 +305,89 @@ PLC_TYPE=BMPLC_M PLC_BIN=cmake-build-debug/bmplc.bin \
   uv run pytest user_tests/unit_test/testbench/ -v
 ```
 Same env vars and fixtures as the HIL tests above.
+
+### Test profiles (`TEST_PROFILE`) and the local `task` runner
+Building every `user_tests/` subdirectory into one firmware at once (`TEST_PROFILE=full`,
+still the default — unchanged from the behavior described above, for interactive VSCode
+debugging) runs BMPLC_M's Debug build up to ~97% RAM, and BMPLC_M's bxCAN and USB share SRAM
+(STM32F103, RM0008): real CAN traffic while the USB CDC-NET service is live hangs the board
+dead. `toolchains/test_profile.cmake` (included from the root `CMakeLists.txt`) layers a
+`TEST_PROFILE` cache variable on top of the board's own `toolchains/<board>.cmake` defaults to
+split tests into separate, smaller firmware builds instead:
+
+| | `core` | `can` | `usb` | `full` |
+|---|---|---|---|---|
+| BMPLC_M | eeprom/memmng/records/io/exti; CAN+USB+**CDC-NET off** | `can_hal_test` + usb_bridge's CAN-bridge tests; generic tests + **CDC-NET off** | usb_bridge (non-CAN) + usb_mount; CAN + generic tests + **CDC-NET off** | everything together, CDC-NET on (today's default; never used by Task/CI on M) |
+| BMPLC_XL | generic tests only; CAN+USB off | defined, not wired into Task/CI yet | defined, not wired into Task/CI yet | everything together (used by Task/CI — no hardware conflict on XL) |
+| G0B1 | generic tests only | n/a (no CAN HAL yet) | n/a | everything together (used by Task/CI) |
+
+On BMPLC_M, `core`/`can`/`usb` all turn `RHS_SERVICE_USB_CDC_NET` off: `can` for the actual
+hardware hazard above, `core`/`usb` because none of their tests touch USB networking and
+leaving it on bought almost nothing. `can`/`usb` also turn the generic eeprom/memmng/records/
+flash_ex/io/exti/adc test flags off (`core`'s alone) — otherwise `task test:runit`'s generic
+RTT `_test` sweep (no per-profile marker filtering, see below) would re-run the exact same
+eeprom/mem/records assertions on every profile for no reason. Measured on BMPLC_M Debug
+builds: `full` is 97.30% RAM (TODO.md's "~97%"), `core` is 82.65%, `can` is 85.62%, `usb` is
+84.19%. Turning CDC-NET off in `core` also exposed a latent bug worth knowing about:
+`eeprom_test.c` calls `rhs_hal_random_get()` unconditionally, but `rhs_hal_random` was only
+ever pulled in as a side effect of `RHS_SERVICE_USB_BRIDGE`/`RHS_SERVICE_USB_CDC_NET` being on
+— `toolchains/test_profile.cmake`'s `core` branch now sets `RHS_HAL_RANDOM ON` explicitly to
+restore it.
+
+Which `testbench/*.py` file belongs to which profile is declared **in the test file itself**,
+via a `profile_core`/`profile_can`/`profile_usb` pytest marker on its `pytestmark` (registered
+in `pyproject.toml`) — not a path list maintained elsewhere. `TEST_PROFILE=full` runs pytest
+with no `-m` filter (everything); `core`/`can`/`usb` run `pytest -m profile_<name>`.
+
+Local CLI runner: [`go-task`](https://taskfile.dev) (`brew install go-task`), via the root
+`Taskfile.yml` — run `task --list` for the full task list. `MCU` and the J-Link serial for
+BMPLC_M/BMPLC_XL are resolved automatically (`scripts/task_resolve_{mcu,jlink_serial}.sh`,
+from `testbench/testbench.toml`) — you never need to pass them for those two boards. The main
+entry points:
+
+```sh
+# cmake configure+build for one (board, profile)
+task build PLC_TYPE=BMPLC_M PROFILE=can
+
+# build, then run the generic runit sweep and the profile's HIL pytest suites (pytest's own
+# `plc` fixture flashes PLC_BIN itself -- no separate flash step)
+task test:profile PLC_TYPE=BMPLC_M PROFILE=can
+
+# G0B1 is a board on the desk (no testbench.toml entry) -- pass its serial explicitly
+task test:profile PLC_TYPE=G0B1 PROFILE=core JLINK_SERIAL=...
+
+# every (board, profile) combo used in CI, keeps going on failure, prints a PASS/FAIL summary
+# only needs JLINK_SERIAL_G0B1 exported (M/XL are resolved automatically)
+task test:matrix
+
+# a board not on the bench right now (e.g. G0B1 not wired up yet) -- skip it with BOARDS=
+task test:matrix BOARDS="BMPLC_M BMPLC_XL"
+
+# the above, COUNT times, saved to test-matrix-results.md at the repo root (BOARDS= also works here)
+task test:matrix:repeat COUNT=5
+```
+
+**Running one specific board + profile** — every valid `PLC_TYPE`/`PROFILE` pair (see the table
+above for what each profile means on that board):
+
+```sh
+task test:profile PLC_TYPE=BMPLC_M  PROFILE=core
+task test:profile PLC_TYPE=BMPLC_M  PROFILE=can
+task test:profile PLC_TYPE=BMPLC_M  PROFILE=usb
+
+task test:profile PLC_TYPE=BMPLC_XL PROFILE=core
+task test:profile PLC_TYPE=BMPLC_XL PROFILE=full
+
+# G0B1 is a board on the desk (no testbench.toml entry) -- pass its serial explicitly
+task test:profile PLC_TYPE=G0B1     PROFILE=core JLINK_SERIAL=...
+task test:profile PLC_TYPE=G0B1     PROFILE=full JLINK_SERIAL=...
+```
+
+`BMPLC_M PROFILE=full`, `BMPLC_XL PROFILE=can`/`usb` are valid `cmake`/`task build` targets too
+(see `toolchains/test_profile.cmake`) but are deliberately not used by `test:profile`'s CI/Task
+matrix — `full` on M still has the CAN/CDC-NET hardware hazard, and `can`/`usb` on XL exist only
+as future-proofing (no board needs that split today).
+
+`.github/workflows/hil.yml` runs `task test:profile` per matrix job on this repo's self-hosted
+runner (push to `main`, or manually via the Actions tab's "Run workflow" button) — any CI job
+is reproducible locally with the exact same command.

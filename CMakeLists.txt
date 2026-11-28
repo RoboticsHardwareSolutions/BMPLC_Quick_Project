@@ -21,6 +21,10 @@ project(bmplc C CXX ASM)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_C_STANDARD 11)
 
+# Test profile overlay (TEST_PROFILE=full|core|can|usb). Must run after the board toolchain
+# file's RHS_* defaults are already set (true here: CMAKE_TOOLCHAIN_FILE is processed before
+# project()) and before anything reads them (thirdparty/, user_tests/).
+include(${CMAKE_SOURCE_DIR}/toolchains/test_profile.cmake)
 
 # RHS Core settings
 include(thirdparty/rhs/cmake/rhs.cmake)

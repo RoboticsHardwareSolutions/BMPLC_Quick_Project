@@ -107,5 +107,6 @@ Alternative manual pattern (README.md): register a CLI command via `cli_add_comm
 - `toolchains/plc_{m,l,xl}.cmake`, `g0b1.cmake` — per-target compiler flags, HAL sources, feature flags.
 - `thirdparty/rhs/cmake/rhs.cmake` — `service()`/`start_up()`/`test()` registration; generates `applications.c`.
 - `core/README.md` — board glue file map.
-- `.github/workflows/unit_tests.yml` — CI: build all targets, then flash + run all `*_test` RTT commands for M and XL.
+- `toolchains/test_profile.cmake` — `TEST_PROFILE` overlay (full/core/can/usb) splitting `user_tests/` into separate firmware builds; see README.md's "Test profiles" section.
+- `Taskfile.yml` — local `task` CLI (build/flash/test per board+profile); `.github/workflows/hil.yml` runs the same tasks in CI (self-hosted, push-to-main + manual dispatch).
 - Board toolchains in `toolchains/`: `plc_m.cmake`, `plc_xl.cmake`, `g0b1.cmake` (board + RHS configuration) on top of `common.cmake`, next to their linker scripts (`*_FLASH.ld`) and SVD files.
