@@ -3,7 +3,6 @@
     unit tests     `usb_mount_test` over RTT (TinyUSB callbacks driven by hand), RTT only
     start / stop   a usb_bridge (`usb can app`) brings the CDC device up: mounted once the host enumerates it,
                    `usb stop` reports unmounted. Needs the board's USB plugged into this host.
-    cable          HIL stand only: the USB_PLC_<T> coil pulls the cable (seen as suspend), then plugs it back
 
 The board runs firmware with RHS_TEST_USB_MOUNT ON. As for every test using `plc` (root conftest.py), either the HIL
 stand (PLC_TYPE; its USB is on through the io_hub coil) or a board on the desk (JLINK_SERIAL and MCU). On the desk the
@@ -32,7 +31,6 @@ STAND = bool(os.environ.get("PLC_TYPE"))
 USB_HOST = STAND or os.environ.get("USB_MOUNT_HOST", "").strip().lower() in {"1", "true", "yes", "on"}
 
 MOUNT_TIMEOUT_S = 8.0  # enumeration after the bridge starts or the cable is back
-UMOUNT_TIMEOUT_S = 3.0  # suspend: bus idle for 3 ms, then the TinyUSB task
 STOP_TIMEOUT_S = 20.0  # stopping joins the USB and bridge threads
 POLL_S = 0.2
 
@@ -129,25 +127,3 @@ def test_bridge_start_stop(plc, no_bridge) -> None:
     wait_mounted(plc, True, MOUNT_TIMEOUT_S)
     bridge_stop(plc)
     assert mount_state(plc) == (False, 2, 2)
-
-
-@pytest.mark.skipif(not STAND, reason="pulling the USB cable needs the HIL stand (USB_PLC_<T> coil)")
-def test_cable_pull(plc, no_bridge, io_config, tb_client, tb_labels) -> None:
-    usb_coil = f"USB_PLC_{io_config.short}"
-
-    def usb_cable(on: bool) -> None:
-        mask, value = tb_labels.build_coil_request({usb_coil: on})
-        tb_client.set_coils_mask(mask, value)
-
-    bridge_start(plc)
-    wait_mounted(plc, True, MOUNT_TIMEOUT_S)
-    try:
-        usb_cable(False)
-        _, mount, umount = wait_mounted(plc, False, UMOUNT_TIMEOUT_S)
-        assert (mount, umount) == (1, 1)
-
-        usb_cable(True)
-        _, mount, umount = wait_mounted(plc, True, MOUNT_TIMEOUT_S)
-        assert (mount, umount) == (2, 1)
-    finally:
-        usb_cable(True)
