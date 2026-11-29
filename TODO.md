@@ -1,3 +1,4 @@
+- Проверить почему такой низкий throughput в SLCAN 
 - Cоздать кастомную проишвку для SLCAN CANable с целью сформировать реальный тестер скорости SLCAN и проверки real time 
 - проверить результат тестов многократных в корне проекта 
 - __FILE__ of rhs_assert / runit relative to the repo: shorter strings in the flash  add_compile_options(-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=)
