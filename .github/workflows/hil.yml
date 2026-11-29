@@ -12,13 +12,13 @@ name: HIL tests
 # bench; add it back as `{plc_type: G0B1, profile: core/full}` plus a JLINK_SERIAL=... argument
 # on the run step (see Taskfile.yml's task_resolve_jlink_serial.sh) once it is.
 #
-# Trigger is push-to-main + manual dispatch, not pull_request: this self-hosted runner
+# Trigger is push (any branch) + manual dispatch, not pull_request: this self-hosted runner
 # physically flashes real boards over J-Link, so an arbitrary PR must not be able to trigger it
-# on its own. Run a PR's branch on demand via the Actions tab's "Run workflow" button (pick the
-# branch) if you need HIL coverage before merging.
+# on its own -- only someone with push access to this repo can, same trust level as the old
+# main-only trigger. Still available on demand via the Actions tab's "Run workflow" button
+# (pick any branch) if you'd rather not push to trigger it.
 on:
   push:
-    branches: [main]
   workflow_dispatch:
 
 jobs:
