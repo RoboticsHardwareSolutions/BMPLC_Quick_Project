@@ -10,6 +10,7 @@
 - `pytest`/`uv`-based HIL test harness (`conftest.py`, `testbench/pyhil/`) replacing the old ad hoc Python driver, with a single `plc` fixture covering both the HIL stand and a board on the desk
 - Test firmware profiles (`TEST_PROFILE=core|can|usb`, `toolchains/test_profile.cmake`) splitting `user_tests` into separate builds per board instead of one with everything: fixes BMPLC_M's ~97% RAM in Debug and the CAN HAL / USB CDC-NET SRAM hazard on STM32F103; `pytest` profile membership declared via `profile_core`/`profile_can`/`profile_usb` markers
 - Local `task` CLI (`Taskfile.yml`, go-task) and a self-hosted `.github/workflows/hil.yml` running the same build/flash/test tasks per (board, profile), replacing `unit_tests.yml`
+- HIL throughput/robustness coverage for `usb_bridge`'s CAN Bridge decoupled from host/`python-can` pacing: a second board (BMPLC_M) as a wire-rate CAN generator via a new `can_hal txflood` RTT command (`user_tests/can_hal_test`), plus a frame-shape matrix (DLC/extended ID/RTR), concurrent bidirectional load, and SLCAN `F` status (`DATA_OVERRUN`/`BUS_ERROR`) + post-error recovery coverage through the bridge itself (`user_tests/usb_bridge_test/testbench/test_usb_bridge_can_bridge_hal_load.py`)
 
 ### Fix
 - G0B1 hardfault caused by flash PREFETCH
@@ -17,6 +18,8 @@
 - BMPLC_M `usb can app` crashing on boot (FreeRTOS heap exhaustion, +2048B)
 - Web frontend failing to build on G0B1 (no discrete I/O: `/api/io` and the I/O panel are now gated on `RHS_BSP_IO`/`/api/info`)
 - `slcan_test`'s `test_bitrate` expecting S7 = 800000 bps; corrected to 750000 to match `python-can`'s own `slcan` interface mapping and this firmware's actual bitrate table
+- `usb_bridge`'s SLCAN `F` status `DATA_OVERRUN` flag relatching on every RX event forever after the first dropped frame (compared `device_rx_drops` against `!= 0` instead of the last-seen value)
+- `bmlab_toolkit.JLinkProgrammer` popping a native "select emulator" dialog, and segfaulting, when two J-Links are attached at once (`testbench/pyhil/jlink.py`'s `avoid_multi_emulator_prompt()`)
 
 ### Refactor
 - Unified services layout and option names: `RHS_APPLICATION_*` -> `RHS_SERVICE_*`, `RHS_CDC_NET_*` -> `RHS_USB_CDC_NET_*`

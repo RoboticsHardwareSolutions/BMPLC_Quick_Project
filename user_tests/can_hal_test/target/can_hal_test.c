@@ -29,7 +29,15 @@
  *                                                 exactly "0" or "1"; data is 0-16 hex chars (0-8 bytes).
  *   can_hal txburst <count> <id_hex> <ext> <rtr> [len] - send N frames (len 0-8, zeroed
  *                                                 payload, default 0) in one call, no RTT
- *                                                 round trip between them (see can_hal_cmd_txburst)
+ *                                                 round trip between them (see can_hal_cmd_txburst).
+ *                                                 Tries each mailbox exactly once: with a real
+ *                                                 listener on the bus, most of a large count will
+ *                                                 report failed, not delivered -- see txflood.
+ *   can_hal txflood <count> <id_hex> <ext> <rtr> [len] - like txburst, but retries each frame for
+ *                                                 up to a few ms waiting for a free mailbox (see
+ *                                                 can_hal_cmd_txflood) -- what actually sustains a
+ *                                                 real volume of bus traffic from one CLI call.
+ *                                                 Reports its own elapsed_ms alongside ok/failed.
  *   can_hal rx                                 - pop one received frame, or "none"
  *   can_hal stat                               - print RHSHalCANStatistic plus this module's own
  *                                                 sce/busoff event counts and rx_queue soft-drop count
@@ -359,6 +367,112 @@ static void can_hal_cmd_txburst(char* args)
            (unsigned long) rhs_hal_can_get_statistic(CAN_HAL_TEST_CHANNEL).tx_ovfs);
 }
 
+#define CAN_HAL_TXFLOOD_FRAME_TIMEOUT_MS 2u /* bounded spin-wait per frame before giving up */
+
+/* Like txburst (see its own docstring) but spin-waits up to CAN_HAL_TXFLOOD_FRAME_TIMEOUT_MS for a
+ * free TX mailbox instead of trying exactly once. rhs_hal_can_tx() does a single immediate TSR
+ * register test and returns -- no internal retry -- so txburst's bare for-loop races through all
+ * `count` iterations in well under a millisecond: with a real listener draining mailboxes only as
+ * fast as actual bus time allows (~55-65us/frame at 1Mbit), only the first ~3 frames (one per
+ * mailbox) could ever land before the loop already finished. txflood's bounded per-frame retry is
+ * what lets one CLI call actually push a sustained volume of frames onto the bus over real time.
+ * Kept as a separate command rather than changing txburst itself: test_tx_mailbox_overflow
+ * (user_tests/can_hal_test/testbench/test_can_hal.py) depends on txburst's current no-retry,
+ * immediate-failure behavior. `elapsed_ms` is measured here on-target (rhs_get_tick(), 1ms
+ * resolution) rather than left to the host's own RTT round-trip timing, so it excludes
+ * cli_getc's per-character read delay (see TODO.md) from the throughput figure. */
+static void can_hal_cmd_txflood(char* args)
+{
+    if (!can_hal_test.running)
+    {
+        printf("not running\r\n");
+        return;
+    }
+    if (args == NULL)
+    {
+        printf("usage: can_hal txflood <count> <id_hex> <ext:0|1> <rtr:0|1> [len 0-8]\r\n");
+        return;
+    }
+
+    char* count_str = strtok(args, " ");
+    char* id_str    = strtok(NULL, " ");
+    char* ext_str   = strtok(NULL, " ");
+    char* rtr_str   = strtok(NULL, " ");
+    char* len_str   = strtok(NULL, " ");  // optional; defaults to 0 (an empty frame)
+
+    if (count_str == NULL || id_str == NULL || ext_str == NULL || rtr_str == NULL)
+    {
+        printf("usage: can_hal txflood <count> <id_hex> <ext:0|1> <rtr:0|1> [len 0-8]\r\n");
+        return;
+    }
+
+    char*         end   = NULL;
+    unsigned long count = strtoul(count_str, &end, 10);
+    if (end == count_str || *end != '\0' || count == 0)
+    {
+        printf("bad count: %s\r\n", count_str);
+        return;
+    }
+
+    unsigned long len = 0;
+    if (len_str != NULL)
+    {
+        end = NULL;
+        len = strtoul(len_str, &end, 10);
+        if (end == len_str || *end != '\0' || len > 8)
+        {
+            printf("bad len: %s\r\n", len_str);
+            return;
+        }
+    }
+
+    uint32_t id;
+    bool     ext, rtr;
+    if (!parse_frame_header(id_str, ext_str, rtr_str, &id, &ext, &rtr))
+    {
+        return;
+    }
+
+    RHSHalCANFrameType frame = {0};
+    frame.id                 = id;
+    frame.type                = ext ? FrameTypeExtID : FrameTypeStdID;
+    frame.rtr                 = rtr;
+    frame.len                 = (uint8_t) len;  // payload stays zeroed; only the DLC matters here
+
+    uint32_t ok = 0, failed = 0;
+    uint32_t t_start = rhs_get_tick();
+    for (unsigned long i = 0; i < count; i++)
+    {
+        uint32_t deadline = rhs_get_tick() + CAN_HAL_TXFLOOD_FRAME_TIMEOUT_MS;
+        bool     sent     = false;
+        while ((int32_t) (deadline - rhs_get_tick()) > 0)
+        {
+            if (rhs_hal_can_tx(CAN_HAL_TEST_CHANNEL, &frame))
+            {
+                sent = true;
+                break;
+            }
+        }
+        if (sent)
+        {
+            ok++;
+        }
+        else
+        {
+            failed++;
+        }
+    }
+    uint32_t elapsed_ms = rhs_get_tick() - t_start;
+
+    // Reported inline, same reasoning as txburst: a follow-up `can_hal stat` round trip could be
+    // slow to come back while an error storm is still settling.
+    printf("ok=%lu failed=%lu tx_ovfs=%lu elapsed_ms=%lu\r\n",
+           (unsigned long) ok,
+           (unsigned long) failed,
+           (unsigned long) rhs_hal_can_get_statistic(CAN_HAL_TEST_CHANNEL).tx_ovfs,
+           (unsigned long) elapsed_ms);
+}
+
 static void can_hal_cmd_rx(void)
 {
     if (!can_hal_test.running)
@@ -409,6 +523,8 @@ static void can_hal_cmd_help(void)
     printf("  can_hal deinit                                       - stop CAN1\r\n");
     printf("  can_hal tx <id_hex> <ext:0|1> <rtr:0|1> [hex bytes]   - send one frame (id/ext/rtr validated)\r\n");
     printf("  can_hal txburst <count> <id_hex> <ext> <rtr> [len]   - send N frames back to back\r\n");
+    printf("  can_hal txflood <count> <id_hex> <ext> <rtr> [len]   - like txburst, but retries each\r\n");
+    printf("                                                          frame for a free mailbox\r\n");
     printf("  can_hal rx                                           - pop one received frame, or 'none'\r\n");
     printf("  can_hal stat                                         - print statistics\r\n");
     printf("  can_hal ?                                            - this help\r\n");
@@ -448,6 +564,10 @@ static void can_hal_test_command(char* args, void* context)
     else if (strcmp(cmd, "txburst") == 0)
     {
         can_hal_cmd_txburst(rest);
+    }
+    else if (strcmp(cmd, "txflood") == 0)
+    {
+        can_hal_cmd_txflood(rest);
     }
     else if (strcmp(cmd, "rx") == 0)
     {
