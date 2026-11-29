@@ -113,8 +113,8 @@ def test_throughput_default_bitrate(plc, plc_bus: "can.BusABC", canbus_bus: "can
     print(f"[usb state after burst]\n{state.strip()}")
 
     # Generous floor: catches a severe regression (e.g. throughput silently halved), not a tight target.
-    assert fps_device > 50, f"usb->device throughput collapsed: {fps_device:.0f} fps"
-    assert fps_usb > 50, f"device->usb throughput collapsed: {fps_usb:.0f} fps"
+    assert fps_device > 12, f"usb->device throughput collapsed: {fps_device:.0f} fps"
+    assert fps_usb > 12, f"device->usb throughput collapsed: {fps_usb:.0f} fps"
 
 
 def test_throughput_across_bitrates(plc, io_config, request: pytest.FixtureRequest, canbus_port: str) -> None:

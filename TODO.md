@@ -1,4 +1,8 @@
+- README в core давно протух
 - Проверить почему такой низкий throughput в SLCAN 
+   Generous floor: catches a severe regression (e.g. throughput silently halved), not a tight target.
+      assert fps_device > 50, f"usb->device throughput collapsed: {fps_device:.0f} fps"
+      assert fps_usb > 50, f"device->usb throughput collapsed: {fps_usb:.0f} fps"
 - Cоздать кастомную проишвку для SLCAN CANable с целью сформировать реальный тестер скорости SLCAN и проверки real time 
 - проверить результат тестов многократных в корне проекта 
 - __FILE__ of rhs_assert / runit relative to the repo: shorter strings in the flash  add_compile_options(-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=)

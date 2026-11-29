@@ -12,6 +12,11 @@ name: HIL tests
 # bench; add it back as `{plc_type: G0B1, profile: core/full}` plus a JLINK_SERIAL=... argument
 # on the run step (see Taskfile.yml's task_resolve_jlink_serial.sh) once it is.
 #
+# runs-on includes `macOS`: this org has more than one self-hosted runner (at least one other,
+# Linux, registered under a different machine/user) -- plain `[self-hosted]` can land the job on
+# any of them, including ones without `task`/the HIL bench attached. `macOS` is one of the
+# labels GitHub assigns automatically on registration, so no runner-side relabeling is needed.
+#
 # Trigger is push (any branch) + manual dispatch, not pull_request: this self-hosted runner
 # physically flashes real boards over J-Link, so an arbitrary PR must not be able to trigger it
 # on its own -- only someone with push access to this repo can, same trust level as the old
@@ -23,7 +28,7 @@ on:
 
 jobs:
   hil:
-    runs-on: [self-hosted]
+    runs-on: [self-hosted, macOS]
     strategy:
       fail-fast: false
       matrix:
