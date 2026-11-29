@@ -71,7 +71,7 @@
 
 
 [iface.canbus]
-    usb_location = 0x2110000
+    usb_location = 0x110000
 
 [iface.rs422]
     usb_location = 0x120000
