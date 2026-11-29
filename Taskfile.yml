@@ -1,0 +1,160 @@
+version: '3'
+
+# Local CLI entry point for building/flashing/testing one (PLC_TYPE, TEST_PROFILE) firmware
+# at a time -- see toolchains/test_profile.cmake for what a profile is and why it exists
+# (RAM pressure + the BMPLC_M CAN/USB-CDC-NET hardware hazard, see TODO.md). This is meant to
+# be exactly what .github/workflows/hil.yml runs per matrix job, so any CI job is reproducible
+# locally with `task test:profile PLC_TYPE=... PROFILE=...`.
+#
+# MCU and JLINK_SERIAL are resolved automatically from PLC_TYPE (MCU is 1:1 with PLC_TYPE;
+# JLINK_SERIAL for BMPLC_M/BMPLC_XL comes from testbench/testbench.toml, the same bench the
+# self-hosted runner lives on) -- no need to pass either by hand. G0B1 is "a board on the
+# desk" (no testbench.toml entry, per conftest.py's own convention): pass JLINK_SERIAL=...
+# for it, varying per developer's setup.
+#
+# Requires: `brew install go-task` (not installed by this repo), `uv` (pytest/bml), an
+# arm-none-eabi toolchain, SEGGER J-Link tools.
+
+vars:
+  BUILD_TYPE: Debug
+
+tasks:
+
+  configure:
+    desc: "cmake configure for PLC_TYPE/PROFILE into build/<plc_type>-<profile>"
+    requires: {vars: [PLC_TYPE, PROFILE]}
+    vars:
+      BUILD_DIR: 'build/{{.PLC_TYPE | lower}}-{{.PROFILE}}'
+    status:
+      - test -f {{.BUILD_DIR}}/CMakeCache.txt
+    cmds:
+      - cmake -S . -B {{.BUILD_DIR}} -DPLC_TYPE={{.PLC_TYPE}} -DTEST_PROFILE={{.PROFILE}} -DCMAKE_BUILD_TYPE={{.BUILD_TYPE}}
+
+  build:
+    desc: "cmake build for PLC_TYPE/PROFILE (configures first if needed)"
+    requires: {vars: [PLC_TYPE, PROFILE]}
+    vars:
+      BUILD_DIR: 'build/{{.PLC_TYPE | lower}}-{{.PROFILE}}'
+    deps: [configure]
+    cmds:
+      - cmake --build {{.BUILD_DIR}}
+
+  flash:
+    desc: "Flash the built .bin via bml (MCU/JLINK_SERIAL auto-resolved from PLC_TYPE, see header comment)"
+    requires: {vars: [PLC_TYPE, PROFILE]}
+    vars:
+      BUILD_DIR: 'build/{{.PLC_TYPE | lower}}-{{.PROFILE}}'
+      _MCU:
+        sh: scripts/task_resolve_mcu.sh "{{.PLC_TYPE}}"
+      _JLINK_SERIAL:
+        sh: scripts/task_resolve_jlink_serial.sh "{{.PLC_TYPE}}" "{{.JLINK_SERIAL}}"
+    cmds:
+      - uv run bml flash {{.BUILD_DIR}}/bmplc.bin --serial {{._JLINK_SERIAL}} --mcu {{._MCU}}
+
+  test:runit:
+    desc: "Generic on-target runit sweep over RTT (replaces the old bash+grep CI loop)"
+    requires: {vars: [PLC_TYPE, PROFILE]}
+    vars:
+      BUILD_DIR: 'build/{{.PLC_TYPE | lower}}-{{.PROFILE}}'
+      _MCU:
+        sh: scripts/task_resolve_mcu.sh "{{.PLC_TYPE}}"
+      _JLINK_SERIAL:
+        sh: scripts/task_resolve_jlink_serial.sh "{{.PLC_TYPE}}" "{{.JLINK_SERIAL}}"
+    env:
+      PLC_TYPE: '{{.PLC_TYPE}}'
+      JLINK_SERIAL: '{{._JLINK_SERIAL}}'
+      MCU: '{{._MCU}}'
+      PLC_BIN: '{{.BUILD_DIR}}/bmplc.bin'
+    cmds:
+      - cmd: 'echo "--- {{.PLC_TYPE}} / {{.PROFILE}} -- generic runit sweep ---"'
+        silent: true
+      - uv run pytest user_tests/unit_test/testbench -v -s --color=yes
+
+  test:pytest:
+    desc: "Profile-specific HIL pytest suites (filtered by the profile_<name> marker; unfiltered for 'full')"
+    requires: {vars: [PLC_TYPE, PROFILE]}
+    vars:
+      BUILD_DIR: 'build/{{.PLC_TYPE | lower}}-{{.PROFILE}}'
+      _MCU:
+        sh: scripts/task_resolve_mcu.sh "{{.PLC_TYPE}}"
+      _JLINK_SERIAL:
+        sh: scripts/task_resolve_jlink_serial.sh "{{.PLC_TYPE}}" "{{.JLINK_SERIAL}}"
+      MARKER_ARGS: '{{if ne .PROFILE "full"}}-m profile_{{.PROFILE}}{{end}}'
+      ALLOW_M_TRAFFIC: '{{if and (eq .PLC_TYPE "BMPLC_M") (eq .PROFILE "can")}}1{{else}}{{end}}'
+    env:
+      PLC_TYPE: '{{.PLC_TYPE}}'
+      JLINK_SERIAL: '{{._JLINK_SERIAL}}'
+      MCU: '{{._MCU}}'
+      PLC_BIN: '{{.BUILD_DIR}}/bmplc.bin'
+      CAN_HAL_ALLOW_M_TRAFFIC: '{{.ALLOW_M_TRAFFIC}}'
+    cmds:
+      - cmd: 'echo "--- {{.PLC_TYPE}} / {{.PROFILE}} -- HIL pytest ({{if .MARKER_ARGS}}{{.MARKER_ARGS}}{{else}}no marker filter{{end}}) ---"'
+        silent: true
+      # --ignore the generic runit sweep's own test dir: test:runit (the previous step in
+      # test:profile) already ran it over RTT. Without this, PROFILE=full's unfiltered `pytest`
+      # (no -m, since MARKER_ARGS is empty) would re-collect and re-run it a second time --
+      # unit_test.py carries no profile_* marker by design, so core/can/usb's `-m` filter
+      # already excludes it, but "full" has no filter to exclude it with.
+      - uv run pytest --ignore=user_tests/unit_test/testbench {{.MARKER_ARGS}} -v --color=yes
+
+  test:profile:
+    desc: "build + test:runit + test:pytest for one (PLC_TYPE, PROFILE) -- what CI runs per matrix job"
+    requires: {vars: [PLC_TYPE, PROFILE]}
+    cmds:
+      - cmd: echo "=============================================="
+        silent: true
+      - cmd: echo "===  {{.PLC_TYPE}} / {{.PROFILE}}"
+        silent: true
+      - cmd: echo "=============================================="
+        silent: true
+      - task: build
+        vars: {PLC_TYPE: '{{.PLC_TYPE}}', PROFILE: '{{.PROFILE}}'}
+      # No separate flash step: test:runit/test:pytest pass PLC_BIN to pytest, whose `plc`
+      # fixture (root conftest.py) already flashes it itself before connecting RTT -- a
+      # standalone `bml flash` here would just be a redundant flash before pytest's own.
+      - task: test:runit
+        vars: {PLC_TYPE: '{{.PLC_TYPE}}', PROFILE: '{{.PROFILE}}', JLINK_SERIAL: '{{.JLINK_SERIAL}}'}
+      - task: test:pytest
+        vars: {PLC_TYPE: '{{.PLC_TYPE}}', PROFILE: '{{.PROFILE}}', JLINK_SERIAL: '{{.JLINK_SERIAL}}'}
+
+  test:matrix:
+    desc: "BMPLC_M core/can/usb (matches hil.yml's CI matrix) + BMPLC_XL full (XL/core is skipped here too -- full already covers everything core would, same reasoning as M's core-only generic tests) + G0B1 core/full (not in hil.yml yet -- kept for local testing once this board is wired up on the bench). Keeps going on failure, prints a PASS/FAIL summary. G0B1 needs JLINK_SERIAL_G0B1 exported (desk board, no testbench.toml entry). Pass BOARDS=\"BMPLC_M BMPLC_XL\" to skip a board that's not on the bench right now."
+    vars:
+      BOARDS: '{{.BOARDS | default "BMPLC_M BMPLC_XL G0B1"}}'
+    cmds:
+      - cmd: |
+          set +e
+          declare -A PROFILES=( [BMPLC_M]="core can usb" [BMPLC_XL]="full" [G0B1]="core full" )
+          RESULTS=()
+          for board in {{.BOARDS}}; do
+            for profile in ${PROFILES[$board]}; do
+              serial=""
+              [ "$board" = "G0B1" ] && serial="${JLINK_SERIAL_G0B1:?set JLINK_SERIAL_G0B1 -- G0B1 is a desk board, no testbench.toml entry}"
+              if task test:profile PLC_TYPE="$board" PROFILE="$profile" JLINK_SERIAL="$serial"; then
+                RESULTS+=("PASS $board/$profile")
+                echo ">>> $board/$profile: PASS"
+              else
+                RESULTS+=("FAIL $board/$profile")
+                echo ">>> $board/$profile: FAIL"
+              fi
+            done
+          done
+          echo "=============================================="
+          echo "===  SUMMARY"
+          echo "=============================================="
+          printf '%s\n' "${RESULTS[@]}"
+          ! printf '%s\n' "${RESULTS[@]}" | grep -q FAIL
+        silent: true
+
+  test:matrix:repeat:
+    desc: "Run the full matrix COUNT times (default 5), saving a summary to test-matrix-results.md at the repo root. Accepts BOARDS=... same as test:matrix."
+    vars:
+      COUNT: '{{.COUNT | default "5"}}'
+      BOARDS: '{{.BOARDS | default "BMPLC_M BMPLC_XL G0B1"}}'
+    cmds:
+      - |
+        : > test-matrix-results.md
+        for i in $(seq 1 {{.COUNT}}); do
+          echo "## Run $i ($(date -u +%FT%TZ))" >> test-matrix-results.md
+          task test:matrix BOARDS="{{.BOARDS}}" >> test-matrix-results.md 2>&1 || true
+        done

@@ -7,9 +7,16 @@ dependencies = [
     "pytest>=8.0",
     "bmlab-toolkit",
     "pynng>=0.8",
+    "python-can>=4.4",
+    "pyserial>=3.5",
 ]
 
 [tool.pytest.ini_options]
+markers = [
+    "profile_core: generic on-target tests (io_test, exti_test; eeprom/memmng/records/flash_ex/adc run separately via unit_test.py's own RTT discovery)",
+    "profile_can: CAN HAL + USB-CAN bridge tests",
+    "profile_usb: USB bridge (non-CAN) + USB mount tests",
+]
 norecursedirs = [
     "*.egg",
     ".*",

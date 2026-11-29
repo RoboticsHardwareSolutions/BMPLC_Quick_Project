@@ -1,3 +1,30 @@
+# [Unreleased]
+
+### Feature
+- One USB bridge `usb_bridge` (`RHS_SERVICE_USB_BRIDGE`) to CAN (SLCAN), RS232, RS485 and Ethernet with Bridge / App / Bridge+App modes, replaces the USB serial and USB-Ethernet bridges; CAN on G0B1 (FDCAN1); tests in `user_tests/usb_bridge_test` (`RHS_TEST_USB_BRIDGE`, `RHS_TEST_USB_BRIDGE_APP`)
+- USB mount callback of `rhs_hal_usb` (`rhs_hal_usb_add_mount_callback()`), tests in `user_tests/usb_mount_test` (`RHS_TEST_USB_MOUNT`): unit tests on target, bridge start / stop and, on the HIL stand, a pulled cable
+- ADC HAL `rhs_hal_adc` (`RHS_HAL_ADC`) for G0B1: blocking single channel reads, VDDA reference measured with VREFINT, oversampling; tests in `user_tests/adc_test` (`RHS_TEST_ADC`) on the internal channels
+- Web frontend: IO panel, USB bridge control panel (hidden by default), language switcher
+- HIL test suite for `rhs_hal_can` on BMPLC_M and BMPLC_XL (`user_tests/can_hal_test`), plus `can_timing_test`; CAN Bridge HIL coverage for `usb_bridge` on BMPLC_XL (frame matrix, bitrate sweep, throughput/latency stress)
+- `eeprom` speed test; `\r\n` line endings in the CLI
+- `pytest`/`uv`-based HIL test harness (`conftest.py`, `testbench/pyhil/`) replacing the old ad hoc Python driver, with a single `plc` fixture covering both the HIL stand and a board on the desk
+- Test firmware profiles (`TEST_PROFILE=core|can|usb`, `toolchains/test_profile.cmake`) splitting `user_tests` into separate builds per board instead of one with everything: fixes BMPLC_M's ~97% RAM in Debug and the CAN HAL / USB CDC-NET SRAM hazard on STM32F103; `pytest` profile membership declared via `profile_core`/`profile_can`/`profile_usb` markers
+- Local `task` CLI (`Taskfile.yml`, go-task) and a self-hosted `.github/workflows/hil.yml` running the same build/flash/test tasks per (board, profile), replacing `unit_tests.yml`
+
+### Fix
+- G0B1 hardfault caused by flash PREFETCH
+- CAN bus-off recovery
+- BMPLC_M `usb can app` crashing on boot (FreeRTOS heap exhaustion, +2048B)
+- Web frontend failing to build on G0B1 (no discrete I/O: `/api/io` and the I/O panel are now gated on `RHS_BSP_IO`/`/api/info`)
+- `slcan_test`'s `test_bitrate` expecting S7 = 800000 bps; corrected to 750000 to match `python-can`'s own `slcan` interface mapping and this firmware's actual bitrate table
+
+### Refactor
+- Unified services layout and option names: `RHS_APPLICATION_*` -> `RHS_SERVICE_*`, `RHS_CDC_NET_*` -> `RHS_USB_CDC_NET_*`
+- `toolchains/common.cmake`: compiler/build-type/MCU flags and RHS configuration shared by all boards instead of duplicated per board file
+- Removed BMPLC_L support entirely (toolchain, `main.c`/`FreeRTOSConfig.h` guards, docs)
+- Testbench rewritten as a standalone C daemon (`testbench/src/`) with IOKit-based USB port resolution, exposing state over HTTP and NNG IPC instead of fighting pytest for the serial port
+- Removed `rcan` from the build in favor of `rhs_hal_can`'s own timing code
+
 # [0.1.4] - 2026-09-01
 - Supported USB OTG FS on STM32F7xx series microcontrollers with dual CDC and NCM functionality
 

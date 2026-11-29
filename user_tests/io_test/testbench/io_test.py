@@ -35,10 +35,13 @@ from conftest import (
     _TARGETS,
 )
 
-pytestmark = pytest.mark.skipif(
-    not os.environ.get("PLC_TYPE"),
-    reason="IO HIL tests require hardware: set PLC_TYPE=BMPLC_M|BMPLC_XL (see conftest.py)",
-)
+pytestmark = [
+    pytest.mark.skipif(
+        not os.environ.get("PLC_TYPE"),
+        reason="IO HIL tests require hardware: set PLC_TYPE=BMPLC_M|BMPLC_XL (see conftest.py)",
+    ),
+    pytest.mark.profile_core,
+]
 
 
 def _short_from_env() -> str:
