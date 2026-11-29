@@ -13,19 +13,8 @@ void vApplicationStackOverflowHook(TaskHandle_t xTask, char* pcTaskName);
 
 void vApplicationStackOverflowHook(TaskHandle_t xTask, char* pcTaskName)
 {
-    char        str[64];
-    char*       p   = str;
-    const char* msg = "Stack Overflow in [";
-    while (*msg)
-    {
-        *p++ = *msg++;
-    }
-    while (*pcTaskName)
-    {
-        *p++ = *pcTaskName++;
-    }
-    *p++ = ']';
-    *p   = '\0';
+    char str[64];
+    snprintf(str, sizeof(str), "Stack Overflow in [%s]", pcTaskName);
     rhs_crash(str);
     /* Run time stack overflow checking is performed if
     configCHECK_FOR_STACK_OVERFLOW is defined to 1 or 2. This hook function is
@@ -34,15 +23,21 @@ void vApplicationStackOverflowHook(TaskHandle_t xTask, char* pcTaskName)
 
 void vApplicationGetIdleTaskMemory(StaticTask_t** tcb_ptr, StackType_t** stack_ptr, uint32_t* stack_size)
 {
-    *tcb_ptr    = malloc(sizeof(StaticTask_t));
-    *stack_ptr  = malloc(sizeof(StackType_t) * configIDLE_TASK_STACK_DEPTH);
+    static StaticTask_t idle_tcb;
+    static StackType_t  idle_stack[configIDLE_TASK_STACK_DEPTH];
+
+    *tcb_ptr    = &idle_tcb;
+    *stack_ptr  = idle_stack;
     *stack_size = configIDLE_TASK_STACK_DEPTH;
 }
 
 void vApplicationGetTimerTaskMemory(StaticTask_t** tcb_ptr, StackType_t** stack_ptr, uint32_t* stack_size)
 {
-    *tcb_ptr    = malloc(sizeof(StaticTask_t));
-    *stack_ptr  = malloc(sizeof(StackType_t) * configTIMER_TASK_STACK_DEPTH);
+    static StaticTask_t timer_tcb;
+    static StackType_t  timer_stack[configTIMER_TASK_STACK_DEPTH];
+
+    *tcb_ptr    = &timer_tcb;
+    *stack_ptr  = timer_stack;
     *stack_size = configTIMER_TASK_STACK_DEPTH;
 }
 
@@ -158,14 +153,6 @@ void SystemClock_Config(void)
     if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_7) != HAL_OK)
     {
         rhs_crash("SystemClock_Config failed");
-    }
-}
-
-void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim)
-{
-    if (htim->Instance == TIM7)
-    {
-        HAL_IncTick();
     }
 }
 
