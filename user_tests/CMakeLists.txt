@@ -37,3 +37,7 @@ endif()
 if(RHS_TEST_CAN)
     add_subdirectory(can_hal_test)
 endif()
+
+if(RHS_TEST_SERIAL)
+    add_subdirectory(serial_hal_test)
+endif()
