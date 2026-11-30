@@ -122,7 +122,7 @@ Current mapping on this bench (derived by unplugging each adapter in turn and di
 | `iface.rs422` | `0x120000` | Prolific PL2303 clone | serial `0000D4A3`, unique |
 | `iface.rs485` | `0x130000` | Prolific PL2303 clone | serial `00007902`, duplicated |
 | `iface.canbus` | `0x110000` | Prolific PL2303 clone | serial `00007902`, duplicated |
-| `iface.rs232` | `0x3130000` | Prolific PL2303 clone | serial not always read |
+| `iface.rs232` | `0x2110000` | FT232R USB UART | serial `AB0OHIC3`, unique (was `0x3130000`/Prolific clone until the adapter was swapped) |
 
 **This mapping only survives as long as each adapter stays in the same physical hub
 port** — moving a cable to a different port on the hub requires re-deriving its

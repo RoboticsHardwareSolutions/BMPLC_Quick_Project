@@ -37,9 +37,21 @@
 # future work per TODO.md): TEST_PROFILE=can/usb are not meaningful for it and are not defined
 # below; Taskfile.yml / hil.yml only ever use `core` and `full` for G0B1.
 
+# TEST_PROFILE=serial: rhs_hal_serial exercised directly (serial_hal_test), by analogy with
+#   the `can` profile above. RHS_HAL_SERIAL is OFF by default on BMPLC_M (toolchains/plc_m.cmake)
+#   -- the module has never been part of a real BMPLC_M firmware image before this profile --
+#   so this profile's whole purpose on that board is turning it ON. No documented hardware
+#   conflict with CAN/USB on either board (unlike CAN+CDC-NET on M), so nothing else is forced
+#   off besides the usual core-only generic tests. Not meaningfully different from `full` on
+#   BMPLC_XL: RHS_TEST_SERIAL/RHS_HAL_SERIAL are both already ON in plc_xl.cmake's own baseline
+#   (confirmed to fit comfortably: ~20% RAM, ~32% FLASH alongside everything else `full`
+#   already builds there) -- this profile exists mainly for BMPLC_M, where `full` can't safely
+#   carry it (CAN_OPEN + real CAN traffic + CDC-NET's SRAM conflict, see the `can` branch
+#   above, makes one "everything together" firmware impossible on that board at all).
+
 set(TEST_PROFILE "full" CACHE STRING
-    "Test firmware profile: full (default, today's exact per-board behavior) | core | can | usb")
-set_property(CACHE TEST_PROFILE PROPERTY STRINGS full core can usb)
+    "Test firmware profile: full (default, today's exact per-board behavior) | core | can | usb | serial")
+set_property(CACHE TEST_PROFILE PROPERTY STRINGS full core can usb serial)
 
 if(NOT TEST_PROFILE STREQUAL "full")
     if(NOT (PLC_TYPE STREQUAL "BMPLC_M" OR PLC_TYPE STREQUAL "BMPLC_XL" OR PLC_TYPE STREQUAL "G0B1"))
@@ -128,7 +140,33 @@ if(NOT TEST_PROFILE STREQUAL "full")
         set(RHS_TEST_USB_BRIDGE_APP ON)
         set(RHS_TEST_USB_MOUNT ON)
 
+    elseif(TEST_PROFILE STREQUAL "serial")
+        if(PLC_TYPE STREQUAL "G0B1")
+            message(FATAL_ERROR "TEST_PROFILE=serial is not meaningful on G0B1: no rhs_hal_serial today")
+        endif()
+
+        # core-only tests -- see the "can" branch above for why these are off here too:
+        set(RHS_TEST_EEPROM OFF)
+        set(RHS_TEST_MEMMNG OFF)
+        set(RHS_TEST_RECORDS OFF)
+        set(RHS_TEST_FLASH_EX OFF)
+        set(RHS_TEST_IO OFF)
+        set(RHS_TEST_EXTI OFF)
+        set(RHS_TEST_ADC OFF)
+        set(RHS_TEST_USB_MOUNT OFF)
+        set(RHS_TEST_USB_BRIDGE OFF)
+        set(RHS_TEST_USB_BRIDGE_APP OFF)
+        set(RHS_SERVICE_USB_BRIDGE OFF)   # not needed: serial_hal_test talks to rhs_hal_serial
+                                           # directly, not through usb_bridge_serial.c
+        set(RHS_SERVICE_USB_CDC_NET OFF)  # RAM headroom, same reasoning as the "can"/"usb"
+                                           # profiles above -- BMPLC_M Debug RAM is tight enough
+                                           # (~97% on `full`) that this profile overflows RAM
+                                           # without it even with USB_BRIDGE also off
+
+        set(RHS_TEST_SERIAL ON)
+        set(RHS_HAL_SERIAL ON)  # OFF by default on BMPLC_M (plc_m.cmake); already ON on BMPLC_XL
+
     else()
-        message(FATAL_ERROR "Unknown TEST_PROFILE=${TEST_PROFILE}: must be full, core, can or usb")
+        message(FATAL_ERROR "Unknown TEST_PROFILE=${TEST_PROFILE}: must be full, core, can, usb or serial")
     endif()
 endif()

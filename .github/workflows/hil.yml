@@ -36,6 +36,7 @@ jobs:
           - {plc_type: BMPLC_M,  profile: core}
           - {plc_type: BMPLC_M,  profile: can}
           - {plc_type: BMPLC_M,  profile: usb}
+          - {plc_type: BMPLC_M,  profile: serial}
           - {plc_type: BMPLC_XL, profile: full}
     name: ${{ matrix.plc_type }} / ${{ matrix.profile }}
     steps:

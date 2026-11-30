@@ -16,6 +16,7 @@ markers = [
     "profile_core: generic on-target tests (io_test, exti_test; eeprom/memmng/records/flash_ex/adc run separately via unit_test.py's own RTT discovery)",
     "profile_can: CAN HAL + USB-CAN bridge tests",
     "profile_usb: USB bridge (non-CAN) + USB mount tests",
+    "profile_serial: rhs_hal_serial HAL tests (RS232/RS485/RS422)",
 ]
 norecursedirs = [
     "*.egg",

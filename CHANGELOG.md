@@ -1,6 +1,8 @@
-# [Unreleased]
+# [0.2.1] - 2026-11-30
 
 ### Feature
+- HIL test suite for `rhs_hal_serial` (RS232/RS485/RS422) on BMPLC_M and BMPLC_XL (`user_tests/serial_hal_test`, `TEST_PROFILE=serial`): byte-mode and DMA TX/RX round-trip, multiple baud rates and live baud switching mid-session, non-default framing, DMA ring-buffer wraparound and sustained multi-KB volume (CRC32-verified), RX event counters, byte-mode RX queue overflow, two DMA channels running concurrently, `deinit()` racing an in-flight DMA TX
+- `BMPLC_XL`'s `TEST_PROFILE=full` now also builds `serial_hal_test` (`RHS_TEST_SERIAL` added to `toolchains/plc_xl.cmake`'s own baseline -- fits comfortably, ~20% RAM/~27% FLASH alongside everything else `full` already builds there); `.github/workflows/hil.yml`'s separate `BMPLC_XL`/`serial` matrix job removed as redundant. `BMPLC_M`/`serial` stays its own job -- can't be folded into `full` there, see `toolchains/test_profile.cmake`'s `serial` profile comment
 - One USB bridge `usb_bridge` (`RHS_SERVICE_USB_BRIDGE`) to CAN (SLCAN), RS232, RS485 and Ethernet with Bridge / App / Bridge+App modes, replaces the USB serial and USB-Ethernet bridges; CAN on G0B1 (FDCAN1); tests in `user_tests/usb_bridge_test` (`RHS_TEST_USB_BRIDGE`, `RHS_TEST_USB_BRIDGE_APP`)
 - USB mount callback of `rhs_hal_usb` (`rhs_hal_usb_add_mount_callback()`), tests in `user_tests/usb_mount_test` (`RHS_TEST_USB_MOUNT`): unit tests on target, bridge start / stop and, on the HIL stand, a pulled cable
 - ADC HAL `rhs_hal_adc` (`RHS_HAL_ADC`) for G0B1: blocking single channel reads, VDDA reference measured with VREFINT, oversampling; tests in `user_tests/adc_test` (`RHS_TEST_ADC`) on the internal channels
@@ -13,6 +15,8 @@
 - HIL throughput/robustness coverage for `usb_bridge`'s CAN Bridge decoupled from host/`python-can` pacing: a second board (BMPLC_M) as a wire-rate CAN generator via a new `can_hal txflood` RTT command (`user_tests/can_hal_test`), plus a frame-shape matrix (DLC/extended ID/RTR), concurrent bidirectional load, and SLCAN `F` status (`DATA_OVERRUN`/`BUS_ERROR`) + post-error recovery coverage through the bridge itself (`user_tests/usb_bridge_test/testbench/test_usb_bridge_can_bridge_hal_load.py`)
 
 ### Fix
+- `rhs_hal_serial` (submodule `thirdparty/rhs`): real DMA TX/RX for RS232/RS422/RS485, a DMA RX ring-buffer read-index bug that silently stopped receiving after one lap with nothing draining it, a DMA TX stream that only ever completed once per `_async_tx_dma_configure()` (every transfer after the first silently timed out), and RS485's DE pin left undriven after `rhs_hal_serial_init()` on BMPLC_M -- full list in `thirdparty/rhs/CHANGELOG.md`'s `[0.2.0]`
+- `thirdparty/rserial` submodule dropped entirely (`rhs_hal_serial` no longer depends on it; nothing else in the build did either)
 - G0B1 hardfault caused by flash PREFETCH
 - CAN bus-off recovery
 - BMPLC_M `usb can app` crashing on boot (FreeRTOS heap exhaustion, +2048B)
