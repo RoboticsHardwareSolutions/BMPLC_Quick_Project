@@ -61,7 +61,7 @@ def canbus_bus(canbus_port: str) -> Iterator[can.BusABC]:
 
 @pytest.fixture(scope="module", autouse=True)
 def bridge_can(plc, io_config, request: pytest.FixtureRequest) -> Iterator[None]:
-    hw.bridge_start(plc, "bridge", io_config, request)
+    hw.bridge_start(plc, "can", "bridge", io_config, request)
     yield
     hw.bridge_stop(plc, io_config, request)
 

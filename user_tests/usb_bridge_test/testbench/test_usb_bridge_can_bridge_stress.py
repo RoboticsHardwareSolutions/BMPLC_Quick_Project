@@ -59,7 +59,7 @@ def canbus_bus(canbus_port: str) -> Iterator[can.BusABC]:
 
 @pytest.fixture(scope="module", autouse=True)
 def bridge_can(plc, io_config, request: pytest.FixtureRequest) -> Iterator[None]:
-    hw.bridge_start(plc, "bridge", io_config, request)
+    hw.bridge_start(plc, "can", "bridge", io_config, request)
     yield
     hw.bridge_stop(plc, io_config, request)
 
@@ -132,7 +132,7 @@ def test_throughput_across_bitrates(plc, io_config, request: pytest.FixtureReque
 
     hw.bridge_stop(plc, io_config, request)
     for bitrate in (125000, 500000, 1000000):
-        hw.bridge_start(plc, "bridge", io_config, request, baud=bitrate)
+        hw.bridge_start(plc, "can", "bridge", io_config, request, baud=bitrate)
         try:
             plc_bus = can.Bus(interface="slcan", channel=hw.PORT, bitrate=bitrate, sleep_after_open=0.2)
             canbus_bus = can.Bus(
@@ -148,7 +148,7 @@ def test_throughput_across_bitrates(plc, io_config, request: pytest.FixtureReque
                 canbus_bus.shutdown()
         finally:
             hw.bridge_stop(plc, io_config, request)
-    hw.bridge_start(plc, "bridge", io_config, request)  # leave a bridge running for the module fixture to tear down
+    hw.bridge_start(plc, "can", "bridge", io_config, request)  # leave a bridge running for the module fixture to tear down
 
     print("\n[throughput vs CAN bitrate] (usb->device fps, device->usb fps):")
     for bitrate, fps_device, fps_usb in results:

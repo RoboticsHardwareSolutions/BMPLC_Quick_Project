@@ -1,9 +1,11 @@
 /* App mode test application for usb_bridge, driven over RTT by the host tests in ../testbench/.
  *
- *   usb_bridge_echo can|rs232|rs485   start the bridge in App mode with the echo callback (restarts if running)
- *   usb_bridge_echo can both          CAN only: start in Both/BridgeApp mode instead -- the echo callback stays
+ *   usb_bridge_echo can|rs232|rs485|rs422   start the bridge in App mode with the echo callback (restarts if
+ *                                     running)
+ *   usb_bridge_echo can both          CAN: start in Both/BridgeApp mode instead -- the echo callback stays
  *                                     registered while the physical bus is also bridged to USB (see usb_bridge.h's
- *                                     UsbBridgeModeBridgeApp); rs232/rs485 stay App-only here
+ *                                     UsbBridgeModeBridgeApp)
+ *   usb_bridge_echo rs232|rs485|rs422 both   same, for a serial target
  *   usb_bridge_echo stop              stop it
  *   usb_bridge_echo burst <n>         RS232/RS485: send n counter bytes (i & 0xFF) from the CLI thread (queue path)
  *   usb_bridge_echo state             print the bridge state
@@ -196,7 +198,8 @@ static void echo_cli(char* args, void* context)
     UNUSED(context);
     if (args == NULL)
     {
-        printf("usb_bridge_echo can|rs232|rs485|can both|stop|state|burst <n>\r\n");
+        printf("usb_bridge_echo can|rs232|rs485|rs422|can both|rs232 both|rs485 both|rs422 both|stop|state|"
+               "burst <n>\r\n");
     }
     else if (strcmp(args, "can") == 0)
     {
@@ -214,6 +217,22 @@ static void echo_cli(char* args, void* context)
     {
         echo_start(UsbBridgeTargetRs485, UsbBridgeModeApp);
     }
+    else if (strcmp(args, "rs422") == 0)
+    {
+        echo_start(UsbBridgeTargetRs422, UsbBridgeModeApp);
+    }
+    else if (strcmp(args, "rs232 both") == 0)
+    {
+        echo_start(UsbBridgeTargetRs232, UsbBridgeModeBridgeApp);
+    }
+    else if (strcmp(args, "rs485 both") == 0)
+    {
+        echo_start(UsbBridgeTargetRs485, UsbBridgeModeBridgeApp);
+    }
+    else if (strcmp(args, "rs422 both") == 0)
+    {
+        echo_start(UsbBridgeTargetRs422, UsbBridgeModeBridgeApp);
+    }
     else if (strcmp(args, "stop") == 0)
     {
         echo_stop();
@@ -229,7 +248,7 @@ static void echo_cli(char* args, void* context)
         usb_bridge_get_config(echo.bridge, &cfg);
         if (cfg.target == UsbBridgeTargetCan)
         {
-            printf("error: burst is for rs232/rs485\r\n");
+            printf("error: burst is for rs232/rs485/rs422\r\n");
             return;
         }
         uint32_t count = (uint32_t) atoi(&args[6]);

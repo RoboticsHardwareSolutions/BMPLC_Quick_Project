@@ -85,7 +85,7 @@ def test_bridge_bitrate(
         pytest.skip(f"board hard-crashed earlier in this sweep (at {_board_dead[0]} bps) -- skipping")
 
     try:
-        hw.bridge_start(plc, "bridge", io_config, request, baud=bitrate)
+        hw.bridge_start(plc, "can", "bridge", io_config, request, baud=bitrate)
     except AssertionError as e:
         text = str(e)
         if "Assert" in text or "Message:" in text:

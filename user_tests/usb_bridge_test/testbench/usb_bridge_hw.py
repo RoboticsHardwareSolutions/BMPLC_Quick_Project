@@ -44,7 +44,13 @@ sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "testbench" / "io_hub" / "client" / "python"))
 
 from conftest import DEFAULT_CONFIG_PATH, hil_available  # noqa: E402
-from testbench_client import TB_IFACE_CANBUS, TestbenchClient  # noqa: E402
+from testbench_client import (  # noqa: E402
+    TB_IFACE_CANBUS,
+    TB_IFACE_RS232,
+    TB_IFACE_RS422,
+    TB_IFACE_RS485,
+    TestbenchClient,
+)
 
 PORT_SETTING = os.environ.get("USB_BRIDGE_PORT")  # desk mode only, see module docstring
 PLC_TYPE = os.environ.get("PLC_TYPE")
@@ -176,10 +182,18 @@ def echo_start_can_both(plc, io_config, request: pytest.FixtureRequest) -> None:
     _start_and_discover_port(plc, io_config, request, "usb_bridge_echo can both", "started can both")
 
 
-def bridge_start(plc, mode: str, io_config, request: pytest.FixtureRequest, baud: int | None = None) -> None:
-    """Start the **production** `usb can {mode}` CLI bridge (not the usb_bridge_echo test tool)."""
-    cmd = f"usb can {mode}" + (f" {baud}" if baud else "")
-    _start_and_discover_port(plc, io_config, request, cmd, f"started can {mode}")
+def echo_start_serial_both(plc, target: str, io_config, request: pytest.FixtureRequest) -> None:
+    """Start usb_bridge_echo in Both/BridgeApp mode for a serial target (rs232/rs485/rs422)."""
+    cmd = f"usb_bridge_echo {target} both"
+    _start_and_discover_port(plc, io_config, request, cmd, f"started {target} both")
+
+
+def bridge_start(
+    plc, target: str, mode: str, io_config, request: pytest.FixtureRequest, baud: int | None = None
+) -> None:
+    """Start the **production** `usb {target} {mode}` CLI bridge (not the usb_bridge_echo test tool)."""
+    cmd = f"usb {target} {mode}" + (f" {baud}" if baud else "")
+    _start_and_discover_port(plc, io_config, request, cmd, f"started {target} {mode}")
 
 
 def bridge_stop(plc, io_config, request: pytest.FixtureRequest) -> None:
@@ -191,6 +205,32 @@ def canbus_port(tb_client: TestbenchClient) -> str | None:
     COM port -- see testbench/testbench.toml's [iface.canbus]), or None if it's not currently detected."""
     present, path = tb_client.iface_available(TB_IFACE_CANBUS)
     return path if present else None
+
+
+def rs232_bench_port(tb_client: TestbenchClient) -> str | None:
+    """The bench's [iface.rs232] adapter path, or None if it's not currently detected."""
+    present, path = tb_client.iface_available(TB_IFACE_RS232)
+    return path if present else None
+
+
+def rs485_bench_port(tb_client: TestbenchClient) -> str | None:
+    """The bench's [iface.rs485] adapter path, or None if it's not currently detected."""
+    present, path = tb_client.iface_available(TB_IFACE_RS485)
+    return path if present else None
+
+
+def rs422_bench_port(tb_client: TestbenchClient) -> str | None:
+    """The bench's [iface.rs422] adapter path, or None if it's not currently detected. RS422 only exists on
+    BMPLC_M -- see usb_bridge.h's UsbBridgeTargetRs422 and rhs_hal_serial.h's RHSHalSerialIdRS422."""
+    present, path = tb_client.iface_available(TB_IFACE_RS422)
+    return path if present else None
+
+
+BENCH_PORT_BY_CHANNEL = {
+    "rs232": rs232_bench_port,
+    "rs485": rs485_bench_port,
+    "rs422": rs422_bench_port,
+}
 
 
 def recv_frames(bus, count: int, timeout: float) -> list:
