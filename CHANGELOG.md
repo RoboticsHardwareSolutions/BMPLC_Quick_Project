@@ -1,3 +1,15 @@
+# [0.2.2] - 2026-11-30
+
+### Feature
+- `usb_bridge`'s serial targets (RS232/RS485/RS422) now have full HIL coverage for Bridge and Both/BridgeApp modes, not just App: `user_tests/usb_bridge_test/testbench/test_usb_bridge_serial_bridge.py`/`_both.py` (passthrough/echo routing, half-duplex-aware bidirectional burst), `_baud_matrix.py` (every combination of baud rate x mode x channel, plus a through-the-bridge mid-session baud switch), `_stress.py` (64 KiB+ bidirectional CRC32-verified throughput and RX drop-counter overflow/recovery); `usb_bridge_echo` test harness extended with `<target> both` for serial targets to drive the Both-mode cases
+- `UsbBridgeTargetRs422` (submodule `thirdparty/rhs`, see its `CHANGELOG.md`'s `[0.2.1]`): RS422 is now a full `usb_bridge` target on BMPLC_M, same as RS232/RS485, instead of being absent from the service entirely
+- `RHS_HAL_SERIAL` enabled for BMPLC_M's `TEST_PROFILE=usb` (`toolchains/test_profile.cmake`) -- without it the new Bridge/Both serial tests above could not run on this profile at all (only App mode would start); measured RAM/FLASH budget after enabling it documented inline (88.75%/36.78%, comfortable headroom)
+
+### Fix
+- `thirdparty/rhs` bumped to `[0.2.1]`: an NVIC priority tie on BMPLC_M let a sustained USB OUT stream starve UART RX almost completely (device->USB bytes silently dropped under load), and RS485's DE-pin turnaround could forward a spurious framed byte to the host as real data -- both found via this round's wider HIL coverage, not by static review; full detail in the submodule's own changelog entry
+- `usb_bridge_hw.py`'s `bridge_start()` generalized to take an explicit `target` argument (was hardcoded to `"can"`); all existing CAN bridge test call sites updated accordingly
+- `test_usb_bridge_cli.py`: added the RS422-unsupported expectations for G0B1 and BMPLC_XL, matching the new target's actual board restrictions
+
 # [0.2.1] - 2026-11-30
 
 ### Feature

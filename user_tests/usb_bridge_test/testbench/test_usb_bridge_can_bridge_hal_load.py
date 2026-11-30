@@ -261,7 +261,7 @@ def generator_can(plc_m_generator: GeneratorProc) -> Iterator[GeneratorProc]:
 
 @pytest.fixture
 def bridge_can(plc, io_config, request: pytest.FixtureRequest) -> Iterator[None]:
-    hw.bridge_start(plc, "bridge", io_config, request, baud=BITRATE)
+    hw.bridge_start(plc, "can", "bridge", io_config, request, baud=BITRATE)
     yield
     hw.bridge_stop(plc, io_config, request)
 

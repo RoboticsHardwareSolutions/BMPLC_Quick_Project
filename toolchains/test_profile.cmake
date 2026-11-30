@@ -27,11 +27,20 @@
 #   exact same eeprom/mem/records assertions again on every profile for no reason. Only wired
 #   into Taskfile.yml/hil.yml for BMPLC_M; defined for BMPLC_XL too (no hardware need today, but
 #   cheap to keep ready if that ever changes).
-# TEST_PROFILE=usb: usb_bridge's non-CAN test files (_cli, _serial_app) plus usb_mount_test.
-#   CAN HAL / CAN_OPEN test+service forced OFF, and the same generic eeprom/memmng/records/
-#   flash_ex/io/exti/adc tests as above forced OFF for the same reason (core-only, no
-#   re-running them here). Same story as `can`: only wired into Taskfile.yml/hil.yml for
-#   BMPLC_M today; defined for BMPLC_XL as a future-proofing no-op.
+# TEST_PROFILE=usb: usb_bridge's non-CAN test files (_cli, _serial_app, _serial_bridge,
+#   _serial_both, _serial_baud_matrix, _serial_stress) plus usb_mount_test. CAN HAL / CAN_OPEN
+#   test+service forced OFF, and the same generic eeprom/memmng/records/flash_ex/io/exti/adc
+#   tests as above forced OFF for the same reason (core-only, no re-running them here). Same
+#   story as `can`: only wired into Taskfile.yml/hil.yml for BMPLC_M today; defined for
+#   BMPLC_XL as a future-proofing no-op.
+#   RHS_HAL_SERIAL is turned ON for BMPLC_M here (OFF by default in toolchains/plc_m.cmake) --
+#   without it usb_bridge_serial.c's serial_unsupported() rejects every mode but App for
+#   rs232/rs485/rs422, so the Bridge/Both serial test files above cannot run on this board at
+#   all under this profile. No documented hardware conflict between RHS_HAL_SERIAL and
+#   RHS_SERVICE_USB_BRIDGE/CDC (unlike the CAN+CDC-NET SRAM conflict in the `can` branch below)
+#   -- measured on BMPLC_M Debug build after turning it on: 88.75% RAM (up from the 84.19%
+#   quoted above for this profile before RS422 + RHS_HAL_SERIAL), 36.78% FLASH. Comfortable
+#   headroom on both.
 #
 # G0B1 has no CAN HAL at all today (no RHS_TEST_CAN in toolchains/g0b1.cmake -- FDCAN support is
 # future work per TODO.md): TEST_PROFILE=can/usb are not meaningful for it and are not defined
@@ -139,6 +148,9 @@ if(NOT TEST_PROFILE STREQUAL "full")
         set(RHS_TEST_USB_BRIDGE ON)
         set(RHS_TEST_USB_BRIDGE_APP ON)
         set(RHS_TEST_USB_MOUNT ON)
+        if(PLC_TYPE STREQUAL "BMPLC_M")
+            set(RHS_HAL_SERIAL ON)  # see the TEST_PROFILE=usb comment block above
+        endif()
 
     elseif(TEST_PROFILE STREQUAL "serial")
         if(PLC_TYPE STREQUAL "G0B1")
