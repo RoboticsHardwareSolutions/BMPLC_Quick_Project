@@ -37,6 +37,17 @@ set(RHS_HAL_USB OFF)
 set(RHS_HAL_ETH OFF)
 set(RHS_HAL_ADC OFF)                      # only G0B1 is supported
 
+## SystemView: off -- measured on hardware-realistic build (MinSizeRel,
+## 2026-11-30): BMPLC_M's 64 KB SRAM already runs at 99.74% (168 B free,
+## baseline, no SystemView). SystemView adds ~440 B even at the library's
+## smallest working RTT buffer (1024 B) -- FreeRTOSV11's task-tracking
+## table plus its own bookkeeping -- which overflows RAM by 272 B. A
+## -O0/Debug build is not representative here (far bigger margin deficit,
+## unrelated to SystemView: BMPLC_M already doesn't fit at -O0 even with
+## this off). J-Link on the bench would support a live capture; RAM does
+## not. Re-evaluate only if ~500 B is freed up elsewhere on this board.
+set(RHS_SYSVIEW OFF)
+
 ## BSP / DRIVERS
 set(RHS_DRIVER_EEPROM ON)
 set(RHS_BSP_IO ON)

@@ -58,6 +58,60 @@ target_include_directories(RTT
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/RTT/Config>
 )
 
+####################### SystemView lib ############################
+if(RHS_SYSVIEW)
+        add_library(SystemView STATIC
+                SystemView/SYSVIEW/SEGGER_SYSVIEW.c
+                SystemView/Sample/FreeRTOSV11/SEGGER_SYSVIEW_FreeRTOS.c
+        )
+
+        target_include_directories(SystemView
+                PUBLIC
+                $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/SystemView/SYSVIEW>
+                $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/SystemView/SEGGER>
+                $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/SystemView/Sample/FreeRTOSV11>
+                # NOT SystemView/Config here: a target's own include dirs take
+                # priority over ones inherited from a PRIVATE dependency, so
+                # listing it here would shadow our Core/Inc SEGGER_SYSVIEW_Conf.h
+                # override with the vendored (unconfigured) copy -- Global.h
+                # (the only thing needed from SystemView/Config) still reaches
+                # these sources via the freertos_kernel -> freertos_config
+                # include chain below, correctly ordered after Core/Inc.
+        )
+
+        target_link_libraries(SystemView PRIVATE freertos_kernel RTT)
+        if(RHS_SYSVIEW_BUFFER_SIZE)
+                target_compile_definitions(SystemView PRIVATE RHS_SYSVIEW_BUFFER_SIZE=${RHS_SYSVIEW_BUFFER_SIZE})
+        endif()
+
+        # freertos_kernel's tasks.c calls SYSVIEW_AddTask()/SYSVIEW_DeleteTask()
+        # (via the traceTASK_CREATE/DELETE macros FreeRTOSConfig.h now pulls
+        # in) -- CMake doesn't see that header-only reverse dependency on its
+        # own, and gets the static-archive link order wrong (SystemView
+        # before freertos_kernel) without this explicit edge. Static libs may
+        # cycle in target_link_libraries(); CMake repeats them on the final
+        # link line as needed.
+        target_link_libraries(freertos_kernel PUBLIC SystemView)
+
+        # FreeRTOSConfig.h's trace hooks (traceTASK_SWITCHED_IN, etc.) need
+        # SEGGER_SYSVIEW_FreeRTOS.h and RHS_SYSVIEW on every freertos_config
+        # consumer, not just the SystemView lib itself.
+        target_include_directories(freertos_config SYSTEM
+                INTERFACE
+                ${CMAKE_CURRENT_SOURCE_DIR}/SystemView/SYSVIEW
+                ${CMAKE_CURRENT_SOURCE_DIR}/SystemView/SEGGER
+                ${CMAKE_CURRENT_SOURCE_DIR}/SystemView/Sample/FreeRTOSV11
+                ${CMAKE_CURRENT_SOURCE_DIR}/SystemView/Config
+                # SEGGER_SYSVIEW_ConfDefaults.h unconditionally pulls in RTT's
+                # own SEGGER_RTT_ConfDefaults.h, which in turn pulls in
+                # SEGGER_RTT_Conf.h (RTT >= V8.58, needed since SystemView
+                # V4.12.0 depends on that split).
+                ${CMAKE_CURRENT_SOURCE_DIR}/RTT/RTT
+                ${CMAKE_CURRENT_SOURCE_DIR}/RTT/Config
+        )
+        target_compile_definitions(freertos_config INTERFACE RHS_SYSVIEW)
+endif()
+
 ####################### mlib ############################
 add_library(mlib INTERFACE)
 

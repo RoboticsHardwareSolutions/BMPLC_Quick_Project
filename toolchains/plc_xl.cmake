@@ -37,6 +37,15 @@ set(RHS_HAL_USB OFF)
 set(RHS_HAL_ETH ON)
 set(RHS_HAL_ADC OFF)                      # only G0B1 is supported
 
+## SystemView: J-Link on the HIL bench supports a live RTT capture
+set(RHS_SYSVIEW ON)
+set(RHS_SYSVIEW_DEVICE_NAME ${DEVICE_TYPE})
+## Bumped way up (measured: default 4096 B filled in 0.667 ms from boot noise alone,
+## 500 events -- WriteSkipNoLock drops everything after the buffer is full, it does not
+## overwrite, so no static size "catches up" with a test that starts seconds later;
+## this just buys the longest early window a one-shot dump can realistically get).
+set(RHS_SYSVIEW_BUFFER_SIZE 65536) # 64 KB; still <15% of STM32F765's 512 KB SRAM
+
 ## BSP / DRIVERS
 set(RHS_DRIVER_EEPROM OFF)
 set(RHS_BSP_IO ON)
