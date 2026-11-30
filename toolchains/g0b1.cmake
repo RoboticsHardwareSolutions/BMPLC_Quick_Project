@@ -33,6 +33,11 @@ set(RHS_HAL_USB OFF)
 set(RHS_HAL_ETH OFF)
 set(RHS_HAL_ADC ON)
 
+## SystemView: off — no J-Link/HIL bench access for this board today
+## (.github/workflows/hil.yml: desk board, no bench), and Cortex-M0+ has no
+## DWT cycle counter for SEGGER_SYSVIEW_GET_TIMESTAMP's default anyway.
+set(RHS_SYSVIEW OFF)
+
 ## BSP / DRIVERS
 set(RHS_DRIVER_EEPROM ON)
 set(RHS_BSP_IO OFF)

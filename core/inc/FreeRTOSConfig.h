@@ -173,4 +173,8 @@ standard names. */
 
 #define xPortSysTickHandler SysTick_Handler
 
+#ifdef RHS_SYSVIEW
+#include "SEGGER_SYSVIEW_FreeRTOS.h"
+#endif
+
 #endif /* FREERTOS_CONFIG_H */

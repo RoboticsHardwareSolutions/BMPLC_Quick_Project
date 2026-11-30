@@ -1,5 +1,6 @@
 #include "rhs.h"
 #include "rhs_hal.h"
+#include "core/sysview.h"
 
 #if defined(BMPLC_XL)
 #    include "stm32f7xx_hal.h"
@@ -60,6 +61,7 @@ int main(void)
 
     rhs_init();
     rhs_hal_init();
+    rhs_sysview_init();
 
     RHSThread* thread = rhs_thread_alloc_service("init_task", 1024, init_task, NULL);
     rhs_thread_start(thread);
