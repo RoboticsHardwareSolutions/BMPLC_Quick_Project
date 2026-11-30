@@ -1,3 +1,9 @@
+# [Unreleased]
+
+### Fix
+- `task test:profile PLC_TYPE=BMPLC_XL PROFILE=full` failed in CI (passed locally) because `test_usb_bridge_can_bridge_hal_load.py` needs a second board's firmware, `build/bmplc_m-can/bmplc.bin`, as its wire-rate generator -- present locally only as a leftover from `task test:matrix` building `BMPLC_M`/`can` earlier in the same working tree, but CI runs each `(PLC_TYPE, PROFILE)` as its own isolated job/checkout (`hil.yml`) where that artifact never existed. `Taskfile.yml`'s `test:profile` now builds it itself when `PLC_TYPE=BMPLC_XL PROFILE=full`
+- `hil.yml` could run its whole matrix twice back to back (or race itself for the J-Links) for one commit: a release tag and the branch it's merged into both point at the same SHA, and each push is its own event. Added a `concurrency` group keyed on `github.sha` with `cancel-in-progress: true` so the second trigger for identical content cancels the first instead of re-running the bench
+
 # [0.2.2] - 2026-11-30
 
 ### Feature

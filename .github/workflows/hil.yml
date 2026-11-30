@@ -26,6 +26,10 @@ on:
   push:
   workflow_dispatch:
 
+concurrency:
+  group: hil-${{ github.sha }}
+  cancel-in-progress: true
+
 jobs:
   hil:
     runs-on: [self-hosted, macOS]
