@@ -114,6 +114,19 @@ tasks:
       # standalone `bml flash` here would just be a redundant flash before pytest's own.
       - task: test:runit
         vars: {PLC_TYPE: '{{.PLC_TYPE}}', PROFILE: '{{.PROFILE}}', JLINK_SERIAL: '{{.JLINK_SERIAL}}'}
+      # test_usb_bridge_can_bridge_hal_load.py (profile=full only) needs a second board's
+      # firmware -- BMPLC_M/can -- on disk as its wire-rate traffic generator. In CI, each
+      # (PLC_TYPE, PROFILE) is its OWN job/checkout (hil.yml), so unlike a local `task
+      # test:matrix` run (where BMPLC_M/can's build step already left this behind in the
+      # same working tree), full's job never gets it any other way. Build it here so
+      # `task test:profile PLC_TYPE=BMPLC_XL PROFILE=full` stays reproducible standalone,
+      # same as the header comment promises.
+      - cmd: |
+          if [ "{{.PLC_TYPE}}" = "BMPLC_XL" ] && [ "{{.PROFILE}}" = "full" ]; then
+            echo "--- building BMPLC_M/can generator firmware for usb_bridge_test's CAN Bridge HIL load tests ---"
+            task build PLC_TYPE=BMPLC_M PROFILE=can
+          fi
+        silent: true
       - task: test:pytest
         vars: {PLC_TYPE: '{{.PLC_TYPE}}', PROFILE: '{{.PROFILE}}', JLINK_SERIAL: '{{.JLINK_SERIAL}}'}
 
