@@ -27,4 +27,11 @@ endif()
 if(RHS_TEST_USB_BRIDGE_APP)
     target_sources(${PROJECT_NAME} PRIVATE target/usb_bridge_echo.c)
     start_up(usb_bridge_echo_start_up)
+    if(RHS_HAL_ETH OR RHS_SERVICE_USB_CDC_NET)
+        target_link_libraries(${PROJECT_NAME} PRIVATE mongoose)
+        target_compile_definitions(${PROJECT_NAME} PRIVATE
+                USB_BRIDGE_ECHO_ETH_IP="${RHS_USB_CDC_NET_IP}"
+                USB_BRIDGE_ECHO_ETH_NETMASK="${RHS_USB_CDC_NET_NETMASK}"
+        )
+    endif()
 endif()

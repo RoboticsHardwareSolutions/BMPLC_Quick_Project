@@ -80,4 +80,7 @@
     usb_location = 0x130000
 
 [iface.rs232]
-    usb_location = 0x2110000
+    usb_location = 0x3130000
+
+[iface.eth]
+    interface = "en0"

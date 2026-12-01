@@ -58,9 +58,30 @@
 #   carry it (CAN_OPEN + real CAN traffic + CDC-NET's SRAM conflict, see the `can` branch
 #   above, makes one "everything together" firmware impossible on that board at all).
 
+# TEST_PROFILE=eth: usb_bridge's Eth target (usb_bridge_eth.c) in its own firmware, isolated from
+#   `full` the same way `can`/`usb`/`serial` are. CAN off everywhere -- not needed, and keeps the
+#   board clear of the CAN+CDC-NET SRAM hazard (see `can` branch above) since, unlike `can`/`usb`/
+#   `serial`, this profile deliberately does NOT force RHS_SERVICE_USB_CDC_NET off: that service is
+#   exactly where usb_bridge_eth.c's NCM descriptor (usb_cdc_enet_desc) and TinyUSB NCM sources come
+#   from (see usb_bridge_eth.c's top comment and thirdparty/CMakeLists.txt), and it is the only one
+#   of the two prerequisites (RHS_HAL_ETH / RHS_SERVICE_USB_CDC_NET) BMPLC_M has at all -- BMPLC_M has
+#   no Ethernet MAC, so `usb eth ...` there only ever reaches App mode (eth_unsupported() rejects
+#   Bridge/BridgeApp without RHS_HAL_ETH). Left untouched (board default) on both boards:
+#   RHS_SERVICE_USB_CDC_NET (ON on both already) and RHS_HAL_ETH (OFF on M, ON on XL) -- XL therefore
+#   gets Bridge/App/BridgeApp all three here, same as it already does under `full`; the point of a
+#   separate profile on XL is only to drop CAN_OPEN/CAN HAL's RAM/flash cost and the core-only tests
+#   out of the way for HIL runs that target Eth specifically. RHS_TEST_USB_BRIDGE_APP ON -- the
+#   App-mode echo target (user_tests/usb_bridge_test/target/usb_bridge_echo.c) now has an Eth-frame
+#   echo callback (echo_on_eth), used by test_usb_bridge_eth_app.py/_both.py. Only wired into
+#   Taskfile.yml/hil.yml for BMPLC_M today; defined for BMPLC_XL too, same future-proofing-no-op
+#   reasoning as `can`/`usb` above.
+#
+# G0B1 has neither prerequisite (no RHS_HAL_ETH, RHS_SERVICE_USB_CDC_NET OFF in toolchains/g0b1.cmake)
+# -- TEST_PROFILE=eth is not defined for it, same as can/usb/serial above.
+
 set(TEST_PROFILE "full" CACHE STRING
-    "Test firmware profile: full (default, today's exact per-board behavior) | core | can | usb | serial")
-set_property(CACHE TEST_PROFILE PROPERTY STRINGS full core can usb serial)
+    "Test firmware profile: full (default, today's exact per-board behavior) | core | can | usb | serial | eth")
+set_property(CACHE TEST_PROFILE PROPERTY STRINGS full core can usb serial eth)
 
 if(NOT TEST_PROFILE STREQUAL "full")
     if(NOT (PLC_TYPE STREQUAL "BMPLC_M" OR PLC_TYPE STREQUAL "BMPLC_XL" OR PLC_TYPE STREQUAL "G0B1"))
@@ -178,7 +199,31 @@ if(NOT TEST_PROFILE STREQUAL "full")
         set(RHS_TEST_SERIAL ON)
         set(RHS_HAL_SERIAL ON)  # OFF by default on BMPLC_M (plc_m.cmake); already ON on BMPLC_XL
 
+    elseif(TEST_PROFILE STREQUAL "eth")
+        if(PLC_TYPE STREQUAL "G0B1")
+            message(FATAL_ERROR "TEST_PROFILE=eth is not meaningful on G0B1: no Ethernet MAC and no USB CDC-NET (see TODO.md)")
+        endif()
+
+        set(RHS_TEST_CAN OFF)
+        set(RHS_SERVICE_CAN_OPEN OFF)
+        set(RHS_HAL_CAN OFF)
+        # core-only tests -- see the "can" branch above for why these are off here too:
+        set(RHS_TEST_EEPROM OFF)
+        set(RHS_TEST_MEMMNG OFF)
+        set(RHS_TEST_RECORDS OFF)
+        set(RHS_TEST_FLASH_EX OFF)
+        set(RHS_TEST_IO OFF)
+        set(RHS_TEST_EXTI OFF)
+        set(RHS_TEST_ADC OFF)
+        set(RHS_TEST_USB_MOUNT OFF)
+        set(RHS_TEST_USB_BRIDGE OFF)  # slcan_test is CAN-specific, not needed here
+
+        set(RHS_SERVICE_USB_BRIDGE ON)
+        set(RHS_TEST_USB_BRIDGE_APP ON)  # usb_bridge_echo.c's echo_on_eth, used by App/Both Eth tests
+        # RHS_SERVICE_USB_CDC_NET / RHS_HAL_ETH: deliberately left at the board's own default --
+        # see the profile doc comment above for why (M only has the former, XL has both).
+
     else()
-        message(FATAL_ERROR "Unknown TEST_PROFILE=${TEST_PROFILE}: must be full, core, can, usb or serial")
+        message(FATAL_ERROR "Unknown TEST_PROFILE=${TEST_PROFILE}: must be full, core, can, usb, serial or eth")
     endif()
 endif()

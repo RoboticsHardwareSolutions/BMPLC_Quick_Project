@@ -9,6 +9,7 @@ dependencies = [
     "pynng>=0.8",
     "python-can>=4.4",
     "pyserial>=3.5",
+    "scapy>=2.5",
 ]
 
 [tool.pytest.ini_options]
@@ -17,6 +18,7 @@ markers = [
     "profile_can: CAN HAL + USB-CAN bridge tests",
     "profile_usb: USB bridge (non-CAN) + USB mount tests",
     "profile_serial: rhs_hal_serial HAL tests (RS232/RS485/RS422)",
+    "profile_eth: usb_bridge's Eth target tests (no test files yet -- see TEST_PROFILE=eth in toolchains/test_profile.cmake)",
 ]
 norecursedirs = [
     "*.egg",
