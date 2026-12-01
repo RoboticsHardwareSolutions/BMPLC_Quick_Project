@@ -31,6 +31,7 @@ Without them every test is skipped. No VID/PID auto-detection: other firmware us
 from __future__ import annotations
 
 import os
+import re
 import sys
 import time
 import tomllib
@@ -242,3 +243,193 @@ def recv_frames(bus, count: int, timeout: float) -> list:
         if msg is not None:
             frames.append(msg)
     return frames
+
+
+# ------------------------------- Eth target (USB NCM, no CDC port) -------------------------------
+#
+# usb_bridge's Eth target has no CDC-ACM port at all -- its USB side is a USB-NCM network interface,
+# which the host OS enumerates as a *network interface* (`en*` on macOS), not a `/dev/cu.*` node. So
+# none of PORT/_start_and_discover_port/usb_location above applies; discovery below is by the
+# firmware's own deterministic MAC via scapy, lazily imported (not at module import time -- the
+# CAN/serial test files that merely `import usb_bridge_hw` should not be forced to have scapy
+# installed just because this module also carries Eth helpers; same reasoning as `can`/`serial` being
+# `pytest.importorskip()`'d per test file instead of imported here).
+
+ETH_FIRMWARE_MAC = "00:02:84:6a:96:00"
+"""tud_network_mac_address with byte [5] forced to 0 (rhs_hal_cdc_net.c / usb_bridge_eth.c) -- the MAC
+usb_bridge's Eth target always enumerates with. usb_cdc_net's own usb_cdc_net_start() is the only other
+thing that ever set this at runtime, and nothing calls it any more (user_apps/cdc_net_hello_rhs is out
+of the build, see user_apps/CMakeLists.txt), so this MAC is unambiguously usb_bridge's Eth target."""
+
+ETH_IFACE: str | None = None  # host interface name for the PLC's Eth target, set by
+# _start_and_discover_eth_iface(); None until a test starts it.
+
+
+def eth_find_iface(mac: str, timeout: float = PORT_TIMEOUT_S) -> str:
+    """Poll the host's network interfaces until one reports hardware address `mac` -- the Eth-target
+    analogue of plc_cdc_port()'s usb_location resolution, by MAC instead of IOKit location.
+
+    conf.ifaces.reload() on every check, not get_if_list() alone: scapy.interfaces.get_if_list() just
+    returns list(conf.ifaces.keys()) -- a snapshot taken once (at scapy.all's import, i.e. before the
+    PLC's USB-NCM interface ever enumerates) and never refreshed on its own. Without the explicit
+    reload a newly-enumerated interface is invisible here no matter how long the timeout is."""
+    from scapy.all import conf, get_if_hwaddr
+
+    found: dict[str, str] = {}
+
+    def _check() -> bool:
+        conf.ifaces.reload()
+        for name in conf.ifaces.keys():
+            try:
+                if get_if_hwaddr(name).lower() == mac.lower():
+                    found["name"] = name
+                    return True
+            except Exception:
+                continue
+        return False
+
+    _wait(_check, timeout, f"no interface with MAC {mac} appeared")
+    return found["name"]
+
+
+def _start_and_discover_eth_iface(plc, start_cmd: str, started_marker: str) -> str:
+    """Like _start_and_discover_port(), but for the Eth target -- see the module section comment."""
+    global ETH_IFACE
+    out = plc.run_until(start_cmd, started_marker)
+    assert started_marker in out, out
+    ETH_IFACE = eth_find_iface(ETH_FIRMWARE_MAC)
+    time.sleep(ENUMERATION_SETTLE_S)
+    return ETH_IFACE
+
+
+ETH_IFACE_GONE_TIMEOUT_S = PORT_TIMEOUT_S
+"""eth_backend_stop() (usb_bridge_eth.c) now calls rhs_hal_usb_reinit() + tusb_init() after restoring
+the previous USB interface -- a real disconnect/re-enumerate cycle, same as eth_backend_start() already
+did when switching onto Eth. Before that fix, this had to be 150s: tusb_deinit(0) alone doesn't toggle
+D+/D- on this platform, so the host never saw an explicit disconnect and fell back to a "stopped
+responding" timeout anywhere from ~30s to over 90s (measured on BMPLC_M, 2026-11-30). After the fix,
+measured gone in ~1.2s -- same ballpark as PORT_TIMEOUT_S, reused here rather than inventing a new
+constant. usb_cdc_net_stop() (usb_cdc_net.c) has the identical pre-fix omission -- not touched (nothing
+calls it any more, see user_apps/CMakeLists.txt), but worth the same fix if it's ever revived."""
+
+
+def _stop_eth_and_wait_iface_gone(plc, stop_cmd: str) -> None:
+    from scapy.all import conf
+
+    def _gone() -> bool:
+        conf.ifaces.reload()  # see eth_find_iface()'s docstring -- same stale-cache reasoning
+        return ETH_IFACE not in conf.ifaces.keys()
+
+    out = plc.run_until(stop_cmd, "stopped", timeout=STOP_TIMEOUT_S)
+    assert "stopped" in out, out
+    if ETH_IFACE is not None:
+        _wait(_gone, ETH_IFACE_GONE_TIMEOUT_S, f"{ETH_IFACE} did not disappear")
+
+
+DHCP_TIMEOUT_S = 15.0
+"""ARP probe + DHCP DISCOVER/OFFER/REQUEST/ACK needs more slack than PORT_TIMEOUT_S's plain USB
+enumeration wait."""
+
+
+def eth_ip_start(plc) -> str:
+    """Start usb_bridge_echo's Eth target in "ip" mode (`usb_bridge_echo eth ip`): a mongoose DHCP
+    server layered on usb_bridge's App-mode data API instead of the raw-frame echo (echo_on_eth) --
+    so host tests get a real IPv4 address via plain DHCP and can use ping/sockets instead of scapy's
+    raw L2 (which needs /dev/bpf* access -- see eth_wait_for_ipv4()'s docstring for why this mode
+    exists). Teardown is eth_echo_stop() -- the stop command and interface-gone wait are identical."""
+    return _start_and_discover_eth_iface(plc, "usb_bridge_echo eth ip", "started eth ip")
+
+
+def eth_wait_for_ipv4(iface: str, timeout: float = DHCP_TIMEOUT_S) -> str:
+    """Poll `ifconfig <iface>` (plain subprocess, no scapy/BPF) until it reports an IPv4 address that
+    is NOT a 169.254.0.0/16 self-assigned (APIPA) fallback -- i.e. a real DHCP lease actually came
+    from usb_bridge_echo.c's mongoose DHCP server, not just macOS giving up and self-assigning after
+    its own ~60s timeout (which would be a silent false pass if not excluded)."""
+    import re
+    import subprocess
+
+    found: dict[str, str] = {}
+
+    def _check() -> bool:
+        out = subprocess.run(["ifconfig", iface], capture_output=True, text=True, check=False).stdout
+        m = re.search(r"inet (\d+\.\d+\.\d+\.\d+) ", out)
+        if m and not m.group(1).startswith("169.254."):
+            found["ip"] = m.group(1)
+            return True
+        return False
+
+    _wait(_check, timeout, f"{iface} never got a real (non-APIPA) DHCP lease")
+    return found["ip"]
+
+
+DEVICE_LINK_SETTLE_S = 30.0
+"""Timeout for _wait_eth_link_up() below -- not a fixed sleep. Bridge/Both actually use the device MAC,
+so a test that sends device-bound traffic before eth_poll() first sees MG_TCPIP_STATE_UP just counts
+device_tx_errors (eth_send()'s `else` branch). The time to MG_TCPIP_STATE_UP is PHY autonegotiation
+against whatever the bench is wired to, which varies a lot with the switch/port (seconds), so this
+polls usb_bridge_eth_link_up() (via `state`'s `link:` field) instead of guessing a duration; 30s is
+generous slack, not a tuned bound."""
+
+_LINK_UP_RE = re.compile(r"link:\s*1\b")
+
+
+def _wait_eth_link_up(plc, state_cmd: str, timeout: float = DEVICE_LINK_SETTLE_S) -> None:
+    """Poll `state_cmd` (usb_bridge_echo's own `state`, or production `usb state`) until its `link:`
+    field (usb_bridge_eth_link_up(), usb_bridge.h) reads 1 -- see DEVICE_LINK_SETTLE_S for why this
+    polls instead of sleeping a fixed duration."""
+    deadline = time.monotonic() + timeout
+    last = ""
+    while time.monotonic() < deadline:
+        last = plc.run(state_cmd)
+        if _LINK_UP_RE.search(last):
+            return
+        time.sleep(0.5)
+    raise TimeoutError(f"eth device link never came up in {timeout}s, last `{state_cmd}`:\n{last}")
+
+
+def eth_echo_start(plc, mode: str) -> str:
+    """Start usb_bridge_echo's Eth target: `mode="app"` (App) or `mode="both"` (Both/BridgeApp).
+    Returns the host interface name (also cached in ETH_IFACE)."""
+    cmd = "usb_bridge_echo eth both" if mode == "both" else "usb_bridge_echo eth"
+    marker = "started eth both" if mode == "both" else "started eth"
+    iface = _start_and_discover_eth_iface(plc, cmd, marker)
+    if mode == "both":
+        _wait_eth_link_up(plc, "usb_bridge_echo state")
+    return iface
+
+
+def eth_echo_stop(plc) -> None:
+    _stop_eth_and_wait_iface_gone(plc, "usb_bridge_echo stop")
+
+
+def eth_bridge_start(plc, mode: str) -> str:
+    """Start the **production** `usb eth {mode}` CLI bridge (not the usb_bridge_echo test tool) --
+    `mode` is usb_bridge's own mode name: "bridge"/"app"/"both"."""
+    iface = _start_and_discover_eth_iface(plc, f"usb eth {mode}", f"started eth {mode}")
+    if mode in ("bridge", "both"):
+        _wait_eth_link_up(plc, "usb state")
+    return iface
+
+
+def eth_bridge_stop(plc) -> None:
+    _stop_eth_and_wait_iface_gone(plc, "usb stop")
+
+
+def eth_bench_iface() -> str | None:
+    """The bench's [iface.eth] interface name (testbench.toml), or None if the section/key is missing
+    or the named interface isn't currently present on this host (scapy.get_if_list()) -- read directly
+    via tomllib, not through TestbenchClient/io_hub: this is a fixed Ethernet port on the Mac stand
+    itself (built-in or a permanently-attached USB adapter), not a hot-pluggable USB-serial dongle that
+    needs usb_location's dynamic resolution -- see testbench.toml's [iface.eth] comment."""
+    from scapy.all import conf
+
+    try:
+        with open(TESTBENCH_CONFIG, "rb") as f:
+            toml = tomllib.load(f)
+    except OSError:
+        return None
+    name = toml.get("iface", {}).get("eth", {}).get("interface")
+    conf.ifaces.reload()  # see eth_find_iface()'s docstring -- same stale-cache reasoning
+    if not name or name not in conf.ifaces.keys():
+        return None
+    return name

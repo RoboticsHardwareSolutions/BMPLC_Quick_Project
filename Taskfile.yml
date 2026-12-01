@@ -112,8 +112,25 @@ tasks:
       # No separate flash step: test:runit/test:pytest pass PLC_BIN to pytest, whose `plc`
       # fixture (root conftest.py) already flashes it itself before connecting RTT -- a
       # standalone `bml flash` here would just be a redundant flash before pytest's own.
-      - task: test:runit
-        vars: {PLC_TYPE: '{{.PLC_TYPE}}', PROFILE: '{{.PROFILE}}', JLINK_SERIAL: '{{.JLINK_SERIAL}}'}
+      #
+      # Skipped for PROFILE=eth: that profile turns off every generic RHS_TEST_* flag (the
+      # core-only eeprom/memmng/records/flash_ex/io/exti/adc tests, CAN, and RHS_TEST_USB_BRIDGE's
+      # slcan_test) and, unlike can/usb/serial (which each keep exactly one dedicated _test
+      # command -- can_hal_test, rhs_slcan_test, serial_hal_test), has no generic _test command of
+      # its own: RHS_TEST_USB_BRIDGE_APP only compiles usb_bridge_echo.c's `usb_bridge_echo` CLI
+      # command, which is not runit's `_test` naming convention. Running test:runit here would
+      # make list_unit_test_commands() find zero commands and unit_test.py hard-fail ("No *_test
+      # CLI commands found over RTT") -- for every other profile that's a correct misconfiguration
+      # signal (e.g. a Release build flashed by mistake), but for `eth` it's simply the honest
+      # state: this profile's coverage lives entirely in the profile_eth-marked HIL pytest suites
+      # below (test:pytest), not in a generic on-target self-test.
+      - cmd: |
+          if [ "{{.PROFILE}}" = "eth" ]; then
+            echo "--- {{.PLC_TYPE}} / eth -- skipping generic runit sweep: no generic _test command in this profile ---"
+          else
+            task test:runit PLC_TYPE={{.PLC_TYPE}} PROFILE={{.PROFILE}} JLINK_SERIAL={{.JLINK_SERIAL}}
+          fi
+        silent: true
       # test_usb_bridge_can_bridge_hal_load.py (profile=full only) needs a second board's
       # firmware -- BMPLC_M/can -- on disk as its wire-rate traffic generator. In CI, each
       # (PLC_TYPE, PROFILE) is its OWN job/checkout (hil.yml), so unlike a local `task
