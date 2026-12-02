@@ -1,3 +1,11 @@
+# [0.2.4] - 2026-12-02
+
+### Feature
+- `task build:matrix` (`Taskfile.yml`): builds every valid `(PLC_TYPE, PROFILE)` firmware -- BMPLC_M and BMPLC_XL x `full`/`core`/`can`/`usb`/`serial`/`eth`, G0B1 x `full`/`core` -- into `build/<plc_type>-<profile>` with a PASS/FAIL summary; build only, no flash or bench. 13 of the 14 link: `BMPLC_M`/`full` is 184 B over its 64 KB RAM in Debug (pre-existing, the per-profile builds exist for exactly that), `BMPLC_M`/`eth` sits at 97.6%
+
+### Refactor
+- `thirdparty/rhs` bumped to `[0.2.3]`: `rhs_hal_usb` and `rhs_hal_eth` no longer use the old `old_rhs_hal_gpio.h` macros -- D-/D+ and the nine RMII pins go through `rhs_hal_gpio` on every board (`RHSGpioAltFnOTG_FS` / `RHSGpioAltFnETH` added for the two alternate functions the new HAL lacked), the old header is deleted. Verified with the matrix above: all three boards compile without warnings and BMPLC_XL links in every profile -- see the submodule's changelog
+
 # [0.2.3] - 2026-12-01
 
 ### Feature

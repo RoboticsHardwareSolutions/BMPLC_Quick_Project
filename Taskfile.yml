@@ -39,6 +39,36 @@ tasks:
     cmds:
       - cmake --build {{.BUILD_DIR}}
 
+  build:matrix:
+    desc: "Build every valid (PLC_TYPE, PROFILE) firmware into build/<plc_type>-<profile>: BMPLC_M and BMPLC_XL x full/core/can/usb/serial/eth, G0B1 x full/core (can/usb/serial/eth are a FATAL_ERROR there, see toolchains/test_profile.cmake). Build only -- no flash, no tests, no bench. Keeps going on failure, prints a PASS/FAIL summary. Pass BOARDS=\"BMPLC_M G0B1\" to skip a board."
+    vars:
+      BOARDS: '{{.BOARDS | default "BMPLC_M BMPLC_XL G0B1"}}'
+    cmds:
+      - cmd: |
+          set +e
+          declare -A PROFILES=( [BMPLC_M]="full core can usb serial eth" [BMPLC_XL]="full core can usb serial eth" [G0B1]="full core" )
+          RESULTS=()
+          for board in {{.BOARDS}}; do
+            for profile in ${PROFILES[$board]}; do
+              echo "=============================================="
+              echo "===  building $board / $profile"
+              echo "=============================================="
+              if task build PLC_TYPE="$board" PROFILE="$profile"; then
+                RESULTS+=("PASS $board/$profile")
+                echo ">>> $board/$profile: PASS"
+              else
+                RESULTS+=("FAIL $board/$profile")
+                echo ">>> $board/$profile: FAIL"
+              fi
+            done
+          done
+          echo "=============================================="
+          echo "===  SUMMARY"
+          echo "=============================================="
+          printf '%s\n' "${RESULTS[@]}"
+          ! printf '%s\n' "${RESULTS[@]}" | grep -q FAIL
+        silent: true
+
   flash:
     desc: "Flash the built .bin via bml (MCU/JLINK_SERIAL auto-resolved from PLC_TYPE, see header comment)"
     requires: {vars: [PLC_TYPE, PROFILE]}
