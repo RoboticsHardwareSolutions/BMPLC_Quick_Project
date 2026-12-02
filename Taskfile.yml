@@ -13,7 +13,10 @@ version: '3'
 # for it, varying per developer's setup.
 #
 # Requires: `brew install go-task` (not installed by this repo), `uv` (pytest/bml), an
-# arm-none-eabi toolchain, SEGGER J-Link tools.
+# arm-none-eabi toolchain, SEGGER J-Link tools, plus cmake >= 3.24 and autoconf/automake/
+# libtool for the io_hub `testbench` daemon's host build (testbench:build): test:runit and
+# test:pytest depend on it, since pytest's io_hub_daemon fixture spawns that binary to drive
+# the stand's I/O but never builds it.
 
 vars:
   BUILD_TYPE: Debug
@@ -69,6 +72,21 @@ tasks:
           ! printf '%s\n' "${RESULTS[@]}" | grep -q FAIL
         silent: true
 
+  testbench:configure:
+    desc: "cmake configure for the io_hub `testbench` daemon (standalone host-native build, see testbench/io_hub/README.md) into testbench/io_hub/build"
+    status:
+      - test -f testbench/io_hub/build/CMakeCache.txt
+    # The first configure also runs libmodbus's autogen.sh + configure to generate its
+    # config.h (io_hub/CMakeLists.txt), which needs autoconf/automake/libtool on the host.
+    cmds:
+      - cmake -S testbench/io_hub -B testbench/io_hub/build
+
+  testbench:build:
+    desc: "Build the io_hub `testbench` daemon binary into testbench/io_hub/build. pytest's io_hub_daemon fixture (conftest.py) spawns/stops one per session but never builds it, so every task that runs pytest against the stand depends on this"
+    deps: [testbench:configure]
+    cmds:
+      - cmake --build testbench/io_hub/build --target testbench
+
   flash:
     desc: "Flash the built .bin via bml (MCU/JLINK_SERIAL auto-resolved from PLC_TYPE, see header comment)"
     requires: {vars: [PLC_TYPE, PROFILE]}
@@ -90,6 +108,7 @@ tasks:
         sh: scripts/task_resolve_mcu.sh "{{.PLC_TYPE}}"
       _JLINK_SERIAL:
         sh: scripts/task_resolve_jlink_serial.sh "{{.PLC_TYPE}}" "{{.JLINK_SERIAL}}"
+    deps: [testbench:build]
     env:
       PLC_TYPE: '{{.PLC_TYPE}}'
       JLINK_SERIAL: '{{._JLINK_SERIAL}}'
@@ -111,6 +130,7 @@ tasks:
         sh: scripts/task_resolve_jlink_serial.sh "{{.PLC_TYPE}}" "{{.JLINK_SERIAL}}"
       MARKER_ARGS: '{{if ne .PROFILE "full"}}-m profile_{{.PROFILE}}{{end}}'
       ALLOW_M_TRAFFIC: '{{if and (eq .PLC_TYPE "BMPLC_M") (eq .PROFILE "can")}}1{{else}}{{end}}'
+    deps: [testbench:build]
     env:
       PLC_TYPE: '{{.PLC_TYPE}}'
       JLINK_SERIAL: '{{._JLINK_SERIAL}}'

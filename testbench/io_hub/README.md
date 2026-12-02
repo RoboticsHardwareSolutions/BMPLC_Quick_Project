@@ -35,6 +35,12 @@ cmake ..
 cmake --build . --target testbench
 ```
 
+`task testbench:build` from the repo root runs the same two steps into `build/`. `task
+test:runit` / `test:pytest` / `test:profile` depend on it, so CI (`.github/workflows/hil.yml`)
+rebuilds the daemon for every job: `actions/checkout`'s `git clean` wipes the build dir each
+run, and the pytest harness (`io_hub_daemon` fixture in the root `conftest.py`) only spawns an
+existing binary -- one per pytest session, stopped on teardown -- it never builds one.
+
 This is a **standalone, host-native** build — `testbench/io_hub/CMakeLists.txt` is never
 `add_subdirectory()`'d from the repo-root build (which forces an ARM cross-toolchain
 before `project()`). It pulls in three git submodules under `../../thirdparty/` that

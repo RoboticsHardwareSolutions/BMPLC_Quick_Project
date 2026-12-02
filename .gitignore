@@ -7,6 +7,8 @@ tests/cmake-*
 /.vscode/settings.json
 /.cache
 /testbench/build
+/testbench/io_hub/build
+/testbench/io_hub/cmake-*
 
 # Python (pytest/uv HIL harness)
 __pycache__/

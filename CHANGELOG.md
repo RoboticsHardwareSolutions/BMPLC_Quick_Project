@@ -1,3 +1,8 @@
+# [Unreleased]
+
+### Fix
+- Every `hil.yml` job failed in `test:runit` with "could not find the io_hub 'testbench' daemon binary": `actions/checkout`'s `git clean` wipes `testbench/io_hub/build/` on each run, nothing in `hil.yml`/`Taskfile.yml` rebuilt it, and pytest's `io_hub_daemon` fixture (`conftest.py`) only spawns an existing binary (one per pytest session, stopped on teardown) -- it never builds one. `Taskfile.yml` gains `testbench:configure`/`testbench:build` (the daemon's host-native cmake recipe from `testbench/io_hub/README.md`, status-guarded like `configure`/`build`) and `test:runit`/`test:pytest` depend on it, so `test:profile` -- what CI runs -- rebuilds the daemon before every pytest session; `hil.yml` itself is unchanged. The first configure needs `autoconf`/`automake`/`libtool` on the host (libmodbus's `config.h`); `testbench/io_hub/build/` and its IDE build dirs are now gitignored
+
 # [0.2.4] - 2026-12-02
 
 ### Feature
