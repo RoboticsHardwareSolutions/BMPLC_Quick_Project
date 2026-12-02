@@ -1,48 +1,46 @@
 # core directory
 
-This directory contains low-level project configuration and MCU-family specific startup/HAL integration files.
+Board glue between the STM32 HAL, the third-party middleware and the RHS framework: the
+configuration headers and the family-specific start-up / HAL integration files the firmware needs
+on top of `thirdparty/rhs`. `toolchains/common.cmake` puts `core/inc`, `core/inc/<family>` on the
+include path and compiles `core/src/*.c` plus `core/src/<family>/` of the selected board.
+
+Exactly one family is built at a time, selected by `PLC_TYPE` (`BMPLC_M` → `f1`, `BMPLC_XL` → `f7`,
+`G0B1` → `g0`) through `MCU_FAMILY` in `toolchains/plc_*.cmake`.
 
 ## File map
 
-### core/inc
+### `core/inc` — configuration headers
 
-#### Common headers
-- `core/inc/FreeRTOSConfig.h` - FreeRTOS kernel configuration for task scheduling, memory, hooks, and optional features.
-- `core/inc/co_config_custom.h` - Custom CANopen stack compile-time configuration.
-- `core/inc/lwipopts.h` - lwIP stack configuration (buffers, protocols, memory, and feature switches).
-- `core/inc/mongoose_config.h` - Mongoose networking library build-time options.
-- `core/inc/stm32.h` - Common STM32 include/selection layer used by project sources.
+| File | Content |
+|---|---|
+| `FreeRTOSConfig.h` | Kernel configuration: static and dynamic allocation, idle/timer task memory from `main.c`, stack-overflow and `malloc` hooks, run-time statistics; `configTOTAL_HEAP_SIZE` per board |
+| `co_config_custom.h` | Compile-time configuration of the CANopen stack (`thirdparty/co_stack`) |
+| `mongoose_config.h` | Build options of the Mongoose networking library (`MG_*`) |
+| `tusb_config.h` | TinyUSB device configuration (classes, endpoints, FreeRTOS OS glue); picks the port from the device define the toolchain sets (`STM32F103xE`, `STM32F765xx`, `STM32G0B1xx`) |
+| `f1/stm32f1xx_hal_conf.h` | Enabled HAL modules and timeouts — BMPLC_M |
+| `f7/stm32f7xx_hal_conf.h` | Enabled HAL modules and timeouts — BMPLC_XL |
+| `g0/stm32g0xx_hal_conf.h` | Enabled HAL modules and timeouts — G0B1 |
 
-#### STM32F1-specific headers
-- `core/inc/f1/stm32f1xx_hal_conf.h` - HAL module enable/config header for STM32F1 builds.
-- `core/inc/f1/tusb_config.h` - TinyUSB compile-time configuration for STM32F1 target. (Because of the unique USB peripheral on F1).
-- `core/inc/f1/netif/ethernet.h` - Ethernet network interface declarations used by networking integration. (This is used by tinyUSB CDC-ECM/RNDIS and lwIP Ethernet interfaces. It is here because only BMPLC_M has USB now!!!).
+### `core/src` — runtime support
 
-#### STM32F7-specific headers
-- `core/inc/f7/stm32f7xx_hal_conf.h` - HAL module enable/config header for STM32F7 builds.
+| File | Content |
+|---|---|
+| `syscalls.c` | newlib syscall stubs; `_write()` forwards to the weak `__io_putchar()` |
+| `sysmem.c` | `_sbrk()` — the newlib heap between `_end` and the stack reserve from the linker script (FreeRTOS tasks use their own heap, see `FreeRTOSConfig.h`) |
 
-#### STM32G0-specific headers
-- `core/inc/g0/stm32g0xx_hal_conf.h` - HAL module enable/config header for STM32G0 builds.
+### `core/src/<family>` — start-up and HAL integration
 
-### core/src
-
-#### Common runtime support
-- `core/src/syscalls.c` - Newlib/syscall stubs and runtime hooks required by libc in bare-metal/RTOS environment.
-- `core/src/sysmem.c` - Heap boundary and memory allocation support hooks for embedded runtime.
-
-#### STM32F1-specific sources
-- `core/src/f1/stm32f1xx_hal_msp.c` - HAL MSP (MCU Support Package) initialization/deinitialization for low-level peripherals.
-- `core/src/f1/stm32f1xx_hal_timebase_tim.c` - HAL time base implementation using a hardware timer instead of SysTick.
-- `core/src/f1/system_stm32f1xx.c` - System startup/clock setup and CMSIS system functions for STM32F1.
-
-#### STM32F7-specific sources
-- `core/src/f7/stm32f7xx_hal_timebase_tim.c` - HAL time base implementation using a hardware timer for STM32F7.
-- `core/src/f7/system_stm32f7xx.c` - System startup/clock setup and CMSIS system functions for STM32F7.
-
-#### STM32G0-specific sources
-- `core/src/g0/stm32g0xx_hal_msp.c` - HAL MSP initialization/deinitialization for STM32G0 peripherals.
-- `core/src/g0/system_stm32g0xx.c` - System startup/clock setup and CMSIS system functions for STM32G0.
+| File | Content |
+|---|---|
+| `system_stm32f1xx.c` / `f7` / `g0` | CMSIS system file: vector table, `SystemInit()`, `SystemCoreClock` |
+| `stm32f1xx_hal_msp.c` / `stm32g0xx_hal_msp.c` | HAL MSP init/de-init of the peripherals the HAL drives directly (f7 ships no MSP file: its peripherals are initialised by the `rhs_hal_*` modules, everything else keeps the weak HAL defaults) |
+| `stm32f1xx_hal_timebase_tim.c` (TIM2), `stm32f7xx_hal_timebase_tim.c` (TIM7), `stm32g0xx_hal_timebase_tim.c` (TIM14) | HAL time base on a hardware timer instead of SysTick (SysTick belongs to FreeRTOS); the update interrupt calls `HAL_IncTick()` |
 
 ## Notes
-- Only one MCU-family set is effectively used in a given firmware build, selected by the project target (`BMPLC_M`, `BMPLC_XL`) in root CMake configuration.
-- Update files in this directory when changing platform-level behavior: clocks, HAL modules, middleware compile-time options, or libc runtime stubs.
+
+- Change files here when touching platform-level behaviour: clocks in `main.c`'s
+  `SystemClock_Config()`, HAL module enables, middleware compile-time options, libc runtime.
+- `toolchains/common.cmake` excludes `*_template.c` from the HAL sources and adds the startup
+  file from `thirdparty/stm32<family>_cmsis`; the linker scripts and SVD files live next to it in
+  `toolchains/`.

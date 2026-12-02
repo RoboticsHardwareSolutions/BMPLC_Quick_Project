@@ -10,11 +10,11 @@ BMPLC (Bare Metal PLC) firmware for Robotics Hardware Solutions' bare-metal PLC 
 |---|---|---|---|
 | `BMPLC_M` (default) | STM32F103RE | Cortex-M3, 72 MHz | USB (TinyUSB), CANopen, EEPROM |
 | `BMPLC_XL` | STM32F765ZG | Cortex-M7, 216 MHz (overdrive) | Ethernet, QSPI flash, RTC, speaker |
-| `G0B1` | STM32G0B1 | Cortex-M0+ | `toolchains/g0b1.cmake`; built in CI but not flashed/tested |
+| `G0B1` | STM32G0B1KC | Cortex-M0+ | `toolchains/g0b1.cmake`; evaluation board, not in `hil.yml` (`task build PLC_TYPE=G0B1 PROFILE=core` locally) |
 
 Stack: FreeRTOS (statically allocated), STM32 HAL, SEGGER RTT logging/CLI, mongoose networking (+ Modbus TCP), TinyUSB (M only), co_stack CANopen (M only).
 
-Hardware repos and user docs are linked from `README.md`.
+Hardware repos and user docs are linked from `README.md`. The full user documentation is the **BareMetal PLCs Vault** (`../BareMetal-PLCs-Vault`, an Obsidian vault with `BMPLC_Quick_Project` as a submodule, published to GitHub Pages through the Webpage HTML Export plugin) — the repo READMEs are short landing pages that link there. Keep both in sync when behaviour changes: `Firmware/*.md` in the vault are the prose docs, `README.md` here must stay correct.
 
 ## Building
 
@@ -33,7 +33,7 @@ cmake --build .
 - Compiler flags/includes for analysis or IDE setup: `build/compile_commands.json` (or `cmake-build-debug/`).
 
 ### RTT CLI commands
-`?`, `uptime`, `free`, `log`, `reset`, `uid`, `top`, `crash`, `hardfault`, `info`, `can_open` (filter/send CAN frames), `usb` (`usb can|rs232|rs485|eth|ethernet [bridge|app|both] [baud]`, `usb stop`, `usb state`), `mem_test`, plus all registered device tests.
+`?`, `uptime`, `free`, `log`, `reset`, `uid`, `top`, `crash`, `hardfault`, `info`, `can_open` (filter/send CAN frames), `usb` (`usb can|rs232|rs485|rs422|eth|ethernet [bridge|app|both] [baud]`, `usb stop`, `usb state`), `mem_test`, plus all registered device tests.
 
 ## Architecture
 
@@ -53,17 +53,17 @@ So adding a feature = new folder with `CMakeLists.txt` (library + one of the thr
 ### Per-target feature gating
 Toolchain files (`toolchains/plc_{m,l,xl}.cmake`, `g0b1.cmake`) set `RHS_HAL_*` / `RHS_DRIVER_*` / `RHS_SERVICE_*` / `RHS_TEST_*` flags plus `-DBMPLC_M`/`-DBMPLC_XL`. HAL modules are also pulled in **transitively** (`thirdparty/rhs/hal/CMakeLists.txt`), e.g. `RHS_SERVICE_USB_BRIDGE` → `rhs_hal_usb` + `rhs_hal_can` + `rhs_hal_random`, `RHS_DRIVER_EEPROM` → `rhs_hal_i2c`. Current scope:
 
-- **XL**: HAL flash_ex (QSPI MT25QL128ABA), io, rtc, serial, speaker, can (bxCAN), random; service `ETH_NET` (mongoose + built-in STM32F7 netif driver).
-- **M**: HAL i2c + EEPROM driver, usb (TinyUSB), serial, can; services `USB_CDC_NET` (TinyUSB NCM + mongoose), `USB_BRIDGE`, `CAN_OPEN` (co_stack).
+- **XL**: HAL flash_ex (QSPI MT25QL128ABA), rtc, serial, speaker, can (bxCAN), eth, usb (TinyUSB, via USB_BRIDGE / USB_CDC_NET), random; BSP io; service `ETH_NET` (mongoose + built-in STM32F7 netif driver).
+- **M**: HAL usb (TinyUSB), can, random, i2c (via the EEPROM driver); `RHS_HAL_SERIAL` is OFF by default — the `usb` and `serial` test profiles turn it on; services `USB_CDC_NET` (TinyUSB NCM + mongoose), `USB_BRIDGE`, `CAN_OPEN` (co_stack).
 - The `net` service (mongoose + **modbus_tcp**, always built with net) compiles for both targets.
 
 ### Layering
 - `core/` — board glue: per-family HAL conf/MSP/system files under `core/inc|src/{f1,f7,g0}`, `syscalls.c`/`sysmem.c`, `FreeRTOSConfig.h`. See `core/README.md`.
 - `thirdparty/rhs/` — the RHS framework: `core/` (threads, records, queues/mutexes/semaphores/event flags — static FreeRTOS wrappers; log; memmgr), `hal/` (one module per peripheral, each with its own CMakeLists), `applications/services/` (cli, loader, net + backends, can_open, notification, usb_bridge).
-- `user_apps/` — application services (currently: `cdc_net_hello_rhs`, `eth_net_hello_rhs`).
-- `user_tests/` — device-side tests (currently: `memmng_test`, `records_test`, `eeprom_test`, `io_test`, `flash_ex_test`); `io_test` also has a paired HIL test under `testbench/`.
-- `thirdparty/` also holds freertos, mongoose, tinyusb, co_stack (CANopen), rcan/rserial/rtimer/runit, RTT — external libraries.
-- `testbench/` — umbrella directory for the HIL rig: `testbench/io_hub/` (C daemon driving the board's I/O over Modbus RTU) and `testbench/jlinktool/` (J-Link SDK flash/RTT utility, see its `REQUIREMENTS.md`).
+- `user_apps/` — application services (`cdc_net_hello_rhs`, `eth_net_hello_rhs`) — **currently disabled** in `user_apps/CMakeLists.txt`: both claim the USB / Ethernet device at boot and conflict with `usb_bridge`; re-enabling needs that arbitration first (see the comment there).
+- `user_tests/` — device-side tests, each gated by an `RHS_TEST_*` flag in `toolchains/common.cmake`: `eeprom_test`, `memmng_test`, `records_test`, `flash_ex_test`, `io_test`, `exti_test`, `adc_test`, `can_hal_test`, `serial_hal_test`, `usb_bridge_test`, `usb_mount_test`; those needing the bench have a HIL pytest suite under `testbench/`; `unit_test/` is the host-side sweep over every `*_test` CLI command.
+- `thirdparty/` also holds freertos, mongoose, tinyusb, co_stack (CANopen), rtimer/runit, RTT — external libraries (`rcan` is a leftover submodule nothing builds).
+- `testbench/` — the HIL rig: `testbench/io_hub/` (C daemon driving the stand's I/O over Modbus RTU, HTTP + NNG IPC — see its `README.md`), `testbench/pyhil/` (pytest-side J-Link / RTT / daemon helpers), `testbench/testbench.toml` (bench wiring, J-Link serials, adapters).
 
 ## Creating a New Application
 1. Create a new folder (e.g. `user_apps/new_app/`) with a `CMakeLists.txt`:
@@ -78,7 +78,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE rhs rhs_hal RTT)
 
 service(new_app "new_app" 1024)
 ```
-2. Implement `int32_t new_app(void* context)` in `new_app.c` — an infinite loop; use `rhs_delay(ms)`, `RHS_LOG_I(TAG, ...)`, and mutexes/queues from the RHS core.
+2. Implement `int32_t new_app(void* context)` in `new_app.c` — an infinite loop; use `rhs_delay_ms(ms)`, `RHS_LOG_I(TAG, ...)`, and mutexes/queues from the RHS core.
 3. Build and verify with the RTT `top` command.
 
 ## Creating a Device Test
@@ -88,9 +88,9 @@ test(new_test)                 # Debug builds only
 # or: test(new_test SELFTEST)  # always included in the build
 ```
 2. Implement `void new_test(void)` in `new_test.c`; the test framework prints a final `REPORT` line with pass/fail counts.
-3. Run on hardware: `bml rtt ... --msg "new_test"` — passes when the final `REPORT` line shows `Failures: 0`.
+3. Run on hardware: `task test:runit PLC_TYPE=BMPLC_M PROFILE=core` — pytest's `user_tests/unit_test/testbench/unit_test.py` sends `?` over RTT, runs every `*_test` CLI command and asserts each final `REPORT` line shows `Failures: 0` (or type the command in the RTT CLI by hand).
 
-Alternative manual pattern (README.md): register a CLI command via `cli_add_command("name", fn, NULL)` inside a `start_up(fn)` hook.
+The CLI command itself is registered inside the test function with `cli_add_command(cli, "name", fn, NULL)` on `RECORD_CLI` — every existing test does this (see `eeprom_test.c`).
 
 ## Development Conventions
 - **Fail-fast**: `rhs_assert()` / `rhs_crash(msg)` → BKPT under a debugger, else system reset. Core code has no error-recovery paths; don't add silent fallbacks.
@@ -99,14 +99,13 @@ Alternative manual pattern (README.md): register a CLI command via `cli_add_comm
 - **rtimer**: hardware TIM1 timer, 100 µs tick; callbacks run in **ISR context** — the interval parameter is in microseconds.
 - **Style**: `.clang-format` (4-space indent, 120 columns, Allman braces, left pointer alignment).
 - **External libraries — do not read/search/analyze unless explicitly asked**: `thirdparty/freertos`, `mlib`, `mongoose`, `stm32f1_cmsis/hal`, `stm32f7_cmsis/hal`, `stm32g0_cmsis/hal`, `tinyusb`.
-- A sibling guide for other AI agents exists at `QWEN.md`; keep the two in sync when conventions change.
 
 ## Key Files
 - `CMakeLists.txt` — root build; `PLC_TYPE` → toolchain selection.
 - `main.c` — startup, per-target `SystemClock_Config`, FreeRTOS static task memory hooks.
-- `toolchains/plc_{m,l,xl}.cmake`, `g0b1.cmake` — per-target compiler flags, HAL sources, feature flags.
+- `toolchains/plc_{m,xl}.cmake`, `g0b1.cmake` — per-target compiler flags, HAL sources, feature flags.
 - `thirdparty/rhs/cmake/rhs.cmake` — `service()`/`start_up()`/`test()` registration; generates `applications.c`.
 - `core/README.md` — board glue file map.
-- `toolchains/test_profile.cmake` — `TEST_PROFILE` overlay (full/core/can/usb) splitting `user_tests/` into separate firmware builds; see README.md's "Test profiles" section.
-- `Taskfile.yml` — local `task` CLI (build/flash/test per board+profile); `.github/workflows/hil.yml` runs the same tasks in CI (self-hosted, push-to-main + manual dispatch).
+- `toolchains/test_profile.cmake` — `TEST_PROFILE` overlay (full/core/can/usb/serial/eth) splitting `user_tests/` into separate firmware builds; its header comment is the reference.
+- `Taskfile.yml` — local `task` CLI (build/flash/test per board+profile); `.github/workflows/hil.yml` runs the same tasks in CI (self-hosted, any-branch push + manual dispatch; matrix `BMPLC_M × {core,can,usb,serial,eth}` + `BMPLC_XL × full`).
 - Board toolchains in `toolchains/`: `plc_m.cmake`, `plc_xl.cmake`, `g0b1.cmake` (board + RHS configuration) on top of `common.cmake`, next to their linker scripts (`*_FLASH.ld`) and SVD files.
