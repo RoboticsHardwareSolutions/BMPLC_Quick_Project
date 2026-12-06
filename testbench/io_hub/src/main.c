@@ -315,6 +315,8 @@ int main(int argc, char** argv)
     if (!m)
     {
         fprintf(stderr, "testbench: %s\n", mberr);
+        if (daemonize)
+            tb_remove_pidfile(pidfile_path); /* written before this: a dead daemon must not leave it behind */
         return 1;
     }
 
