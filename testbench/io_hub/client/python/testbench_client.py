@@ -66,6 +66,36 @@ class TestbenchIpcError(RuntimeError):
     gated on Modbus health -- they stay available so callers can diagnose *why* the
     others are failing."""
 
+    def __init__(self, msg: str, *, op: int | None = None, status: int | None = None):
+        super().__init__(msg)
+        self.op = op
+        self.status = status
+
+
+class TestbenchRefusedError(TestbenchIpcError):
+    """The daemon answered, but with TB_STATUS_ERROR: get_inputs()/get_outputs()/
+    set_coils_mask() while the corresponding direction of its Modbus link to the stand's
+    I/O is down (a fresh daemon is in that state until its first poll cycle, and any
+    single failed cycle puts it back there until the next one), any other op on a
+    malformed request. Worth retrying in the first case -- the daemon keeps polling and
+    reconnecting on its own -- never in the second."""
+
+
+# Op numbers as names, for the refusal message.
+_OP_NAMES = {
+    _OP_PING: "PING",
+    _OP_GET_INPUTS: "GET_INPUTS",
+    _OP_GET_OUTPUTS: "GET_OUTPUTS",
+    _OP_SET_COILS_MASK: "SET_COILS_MASK",
+    _OP_GET_STATUS: "GET_STATUS",
+    _OP_GET_IFACE_STATUS: "GET_IFACE_STATUS",
+    _OP_RESOLVE_USB_LOCATION: "RESOLVE_USB_LOCATION",
+}
+
+# Ops refused while the named direction of the daemon's Modbus link is down -- everything
+# else is only refused on a malformed request.
+_LINK_GATED = {_OP_GET_INPUTS: "input", _OP_GET_OUTPUTS: "output", _OP_SET_COILS_MASK: "output"}
+
 
 class TestbenchClient:
     """One NNG REQ socket dialed to a running testbench daemon."""
@@ -93,7 +123,10 @@ class TestbenchClient:
             raise TestbenchIpcError("short response from daemon")
         _version, status = _RESP_HEADER.unpack_from(resp)
         if status != _STATUS_OK:
-            raise TestbenchIpcError(f"daemon returned error status {status} for op {op}")
+            name = _OP_NAMES.get(op, f"op {op}")
+            direction = _LINK_GATED.get(op)
+            why = f": its Modbus {direction} link to the stand's I/O is down right now" if direction else ""
+            raise TestbenchRefusedError(f"daemon refused {name} (status {status}){why}", op=op, status=status)
         return resp[_RESP_HEADER.size :]
 
     def ping(self) -> bool:

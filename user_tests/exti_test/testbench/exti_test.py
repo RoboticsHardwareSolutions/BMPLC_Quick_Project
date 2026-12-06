@@ -35,6 +35,7 @@ from conftest import (
     DEFAULT_CONFIG_PATH,
     _pins_for,
     _TARGETS,
+    set_coils,
 )
 
 pytestmark = [
@@ -97,16 +98,13 @@ def test_exti_edges(tb_client, tb_labels, plc, io_config, n):
         plc.run("exti reset")
 
         # Rising edge: bench asserts the input.
-        mask, value = tb_labels.build_coil_request({label: True})
-        tb_client.set_coils_mask(mask, value)
+        set_coils(tb_client, tb_labels, {label: True})
         time.sleep(COIL_SETTLE_S)
         _assert_counts(plc, 1, n)
 
         # Falling edge: bench deasserts the input.
-        mask, value = tb_labels.build_coil_request({label: False})
-        tb_client.set_coils_mask(mask, value)
+        set_coils(tb_client, tb_labels, {label: False})
         time.sleep(COIL_SETTLE_S)
         _assert_counts(plc, 2, n)
     finally:
-        mask, value = tb_labels.build_coil_request({label: False})
-        tb_client.set_coils_mask(mask, value)
+        set_coils(tb_client, tb_labels, {label: False})

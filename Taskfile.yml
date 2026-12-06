@@ -15,11 +15,17 @@ version: '3'
 # Requires: `brew install go-task` (not installed by this repo), `uv` (pytest/bml), an
 # arm-none-eabi toolchain, SEGGER J-Link tools, plus cmake >= 3.24 and autoconf/automake/
 # libtool for the io_hub `testbench` daemon's host build (testbench:build): test:runit and
-# test:pytest depend on it, since pytest's io_hub_daemon fixture spawns that binary to drive
-# the stand's I/O but never builds it.
+# test:pytest depend on testbench:up, which builds that binary and starts it once for every
+# pytest session that follows. pytest's io_hub_daemon fixture only ever spawns a daemon when
+# none is running, and never builds one.
 
 vars:
   BUILD_TYPE: Debug
+  # io_hub daemon: the binary built together with the project (testbench:build) and where
+  # testbench:up keeps its pidfile/log while it runs across pytest sessions.
+  TESTBENCH_DAEMON: testbench/io_hub/build/testbench
+  TESTBENCH_PIDFILE: /tmp/testbench.pid
+  TESTBENCH_LOG: /tmp/testbench.log
 
 tasks:
 
@@ -82,10 +88,66 @@ tasks:
       - cmake -S testbench/io_hub -B testbench/io_hub/build
 
   testbench:build:
-    desc: "Build the io_hub `testbench` daemon binary into testbench/io_hub/build. pytest's io_hub_daemon fixture (conftest.py) spawns/stops one per session but never builds it, so every task that runs pytest against the stand depends on this"
+    desc: "Build the io_hub `testbench` daemon binary into testbench/io_hub/build. Never built by pytest itself: testbench:up (and through it every task that runs pytest against the stand) depends on this"
     deps: [testbench:configure]
     cmds:
       - cmake --build testbench/io_hub/build --target testbench
+
+  testbench:up:
+    desc: "Start the io_hub `testbench` daemon built with the project (testbench:build) once, for every pytest session that follows: detached, pidfile /tmp/testbench.pid, log /tmp/testbench.log. Idempotent -- a running daemon is reused unless the binary was rebuilt or testbench.toml changed since it started (then restarted, so tests always run the daemon they were built with). pytest's io_hub_daemon fixture reuses a running daemon instead of spawning its own, so the stand's serial port is opened once per test:matrix / CI job instead of once per session. testbench:down stops it. With PLC_TYPE set (as test:runit/test:pytest pass it), a desk board -- no testbench.toml entry, nothing on the stand to drive -- is skipped"
+    deps: [testbench:build]
+    cmds:
+      - cmd: |
+          # Called for a specific board: one without a testbench.toml entry is a desk board
+          # (the same distinction task_resolve_jlink_serial.sh makes) with no stand to drive.
+          if [ -n "{{.PLC_TYPE}}" ] && ! scripts/task_resolve_jlink_serial.sh "{{.PLC_TYPE}}" >/dev/null 2>&1; then
+            echo "--- {{.PLC_TYPE}}: desk board, no io_hub daemon to start ---"
+            exit 0
+          fi
+          BIN={{.TESTBENCH_DAEMON}} PIDFILE={{.TESTBENCH_PIDFILE}} LOG={{.TESTBENCH_LOG}}
+          CONFIG={{.TESTBENCH_CONFIG | default "testbench/testbench.toml"}}
+          if "$BIN" --status >/dev/null 2>&1; then
+            if [ -f "$PIDFILE" ] && { [ "$BIN" -nt "$PIDFILE" ] || [ "$CONFIG" -nt "$PIDFILE" ]; }; then
+              OLD=$(cat "$PIDFILE")
+              echo "--- testbench daemon: binary or $CONFIG changed since it started, restarting it ---"
+              kill "$OLD" 2>/dev/null
+              for _ in $(seq 1 50); do kill -0 "$OLD" 2>/dev/null || break; sleep 0.1; done
+              kill -9 "$OLD" 2>/dev/null
+              rm -f "$PIDFILE"
+            else
+              echo "--- testbench daemon already running, reusing it ($("$BIN" --status 2>/dev/null)) ---"
+              exit 0
+            fi
+          fi
+          echo "--- starting testbench daemon: $BIN (log: $LOG) ---"
+          "$BIN" --config "$CONFIG" --no-http -d --pidfile "$PIDFILE" --log-file "$LOG"
+          # -d returns as soon as the first parent forks: a later failure (port busy, no
+          # adapter at usb_location) only shows up as "never answered" plus the log.
+          for _ in $(seq 1 100); do
+            "$BIN" --status >/dev/null 2>&1 && exit 0
+            sleep 0.1
+          done
+          echo "testbench daemon did not answer --status within 10s, last log lines:"
+          tail -n 5 "$LOG"
+          exit 1
+        silent: true
+
+  testbench:down:
+    desc: "Stop the io_hub `testbench` daemon started by testbench:up (no-op when it isn't running)"
+    cmds:
+      - cmd: |
+          PIDFILE={{.TESTBENCH_PIDFILE}}
+          if [ ! -f "$PIDFILE" ]; then
+            echo "no $PIDFILE: no daemon started by testbench:up is running"
+            exit 0
+          fi
+          PID=$(cat "$PIDFILE")
+          kill "$PID" 2>/dev/null
+          for _ in $(seq 1 50); do kill -0 "$PID" 2>/dev/null || break; sleep 0.1; done
+          kill -9 "$PID" 2>/dev/null
+          rm -f "$PIDFILE"
+          echo "--- testbench daemon stopped ---"
+        silent: true
 
   flash:
     desc: "Flash the built .bin via bml (MCU/JLINK_SERIAL auto-resolved from PLC_TYPE, see header comment)"
@@ -108,7 +170,9 @@ tasks:
         sh: scripts/task_resolve_mcu.sh "{{.PLC_TYPE}}"
       _JLINK_SERIAL:
         sh: scripts/task_resolve_jlink_serial.sh "{{.PLC_TYPE}}" "{{.JLINK_SERIAL}}"
-    deps: [testbench:build]
+    deps:
+      - task: testbench:up
+        vars: {PLC_TYPE: '{{.PLC_TYPE}}'}
     env:
       PLC_TYPE: '{{.PLC_TYPE}}'
       JLINK_SERIAL: '{{._JLINK_SERIAL}}'
@@ -130,7 +194,9 @@ tasks:
         sh: scripts/task_resolve_jlink_serial.sh "{{.PLC_TYPE}}" "{{.JLINK_SERIAL}}"
       MARKER_ARGS: '{{if ne .PROFILE "full"}}-m profile_{{.PROFILE}}{{end}}'
       ALLOW_M_TRAFFIC: '{{if and (eq .PLC_TYPE "BMPLC_M") (eq .PROFILE "can")}}1{{else}}{{end}}'
-    deps: [testbench:build]
+    deps:
+      - task: testbench:up
+        vars: {PLC_TYPE: '{{.PLC_TYPE}}'}
     env:
       PLC_TYPE: '{{.PLC_TYPE}}'
       JLINK_SERIAL: '{{._JLINK_SERIAL}}'
@@ -145,7 +211,10 @@ tasks:
       # (no -m, since MARKER_ARGS is empty) would re-collect and re-run it a second time --
       # unit_test.py carries no profile_* marker by design, so core/can/usb's `-m` filter
       # already excludes it, but "full" has no filter to exclude it with.
-      - uv run pytest --ignore=user_tests/unit_test/testbench {{.MARKER_ARGS}} -v --color=yes
+      # --durations: every test, setup and teardown phase taking >= 0.5s, listed at the end --
+      # the HIL suite's cost is dominated by waits (RTT quiet periods, settles, flash), so
+      # this is where to look before optimizing anything.
+      - uv run pytest --ignore=user_tests/unit_test/testbench {{.MARKER_ARGS}} -v --color=yes --durations=0 --durations-min=0.5
 
   test:profile:
     desc: "build + test:runit + test:pytest for one (PLC_TYPE, PROFILE) -- what CI runs per matrix job"

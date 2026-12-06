@@ -74,7 +74,7 @@ sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "testbench" / "io_hub" / "client" / "python"))
 
 import usb_bridge_hw as hw  # noqa: E402
-from conftest import DEFAULT_CONFIG_PATH  # noqa: E402
+from conftest import DEFAULT_CONFIG_PATH, set_coils  # noqa: E402
 from testbench.pyhil.jlink import avoid_multi_emulator_prompt, disable_jlink_dialogs  # noqa: E402
 
 can = pytest.importorskip("can")
@@ -217,8 +217,7 @@ def plc_m_generator(tb_client) -> Iterator[GeneratorProc]:
 
     labels = TestbenchLabels.load(config_path)
     usb_coil = f"USB_PLC_{GENERATOR_SHORT}"
-    mask, value = labels.build_coil_request({usb_coil: True})
-    tb_client.set_coils_mask(mask, value)
+    set_coils(tb_client, labels, {usb_coil: True})
     time.sleep(3.0)  # boot settle, same order of magnitude as conftest.py's PLC_BOOT_SETTLE_S
 
     proc = subprocess.Popen(
@@ -237,16 +236,14 @@ def plc_m_generator(tb_client) -> Iterator[GeneratorProc]:
             pytest.fail(f"generator process failed to start: {ready.get('error')}")
     except BaseException:
         generator.quit()
-        mask, value = labels.build_coil_request({usb_coil: False})
-        tb_client.set_coils_mask(mask, value)
+        set_coils(tb_client, labels, {usb_coil: False})
         raise
 
     try:
         yield generator
     finally:
         generator.quit()
-        mask, value = labels.build_coil_request({usb_coil: False})
-        tb_client.set_coils_mask(mask, value)
+        set_coils(tb_client, labels, {usb_coil: False})
 
 
 @pytest.fixture

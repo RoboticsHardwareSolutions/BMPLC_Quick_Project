@@ -35,11 +35,15 @@ cmake ..
 cmake --build . --target testbench
 ```
 
-`task testbench:build` from the repo root runs the same two steps into `build/`. `task
-test:runit` / `test:pytest` / `test:profile` depend on it, so CI (`.github/workflows/hil.yml`)
-rebuilds the daemon for every job: `actions/checkout`'s `git clean` wipes the build dir each
-run, and the pytest harness (`io_hub_daemon` fixture in the root `conftest.py`) only spawns an
-existing binary -- one per pytest session, stopped on teardown -- it never builds one.
+`task testbench:build` from the repo root runs the same two steps into `build/`, and
+`task testbench:up` starts that binary once, detached (`/tmp/testbench.pid`, log
+`/tmp/testbench.log`), for every pytest session that follows: `test:runit` / `test:pytest` /
+`test:profile` depend on it. It is idempotent -- a running daemon is reused unless the binary
+was rebuilt since it started -- so CI (`.github/workflows/hil.yml`), where `actions/checkout`'s
+`git clean` wipes the build dir each job, restarts it once per job rather than once per pytest
+session. The pytest harness (`io_hub_daemon` fixture in the root `conftest.py`) pings for a
+running daemon and only spawns the binary itself when none answers (stopped on teardown);
+it never builds one. `task testbench:down` stops it.
 
 This is a **standalone, host-native** build — `testbench/io_hub/CMakeLists.txt` is never
 `add_subdirectory()`'d from the repo-root build (which forces an ARM cross-toolchain
@@ -155,6 +159,10 @@ main poll cycle, which already gets an implicit retry from its next cycle 200ms 
 ./testbench --config ../../testbench.toml                 # foreground (default)
 ./testbench --config ../../testbench.toml -d               # detached, background
 ```
+
+`task testbench:up` / `task testbench:down` from the repo root manage the detached form
+for the test harness (see Build above); `task testbench:up` is idempotent and is what
+`task test:*` run first.
 
 | Flag | Default | Meaning |
 |---|---|---|

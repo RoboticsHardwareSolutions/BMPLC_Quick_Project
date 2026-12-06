@@ -38,7 +38,7 @@ from bmlab_toolkit import JLinkProgrammer
 REPO_ROOT = Path(__file__).resolve().parent
 
 sys.path.insert(0, str(REPO_ROOT / "testbench" / "io_hub" / "client" / "python"))
-from testbench_client import TestbenchClient, TestbenchLabels  # noqa: E402
+from testbench_client import TestbenchClient, TestbenchIpcError, TestbenchLabels, TestbenchRefusedError  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT))
 from testbench.pyhil.daemon import IoHubDaemon, resolve_daemon_binary  # noqa: E402
@@ -62,6 +62,8 @@ RTT_READY_RETRIES = 3
 RTT_READY_TIMEOUT_S = 10.0
 RTT_READY_RETRY_DELAY_S = 2.0
 RTT_LATE_LOG_S = 1.0  # after the CLI answered, for boot log lines still on their way
+COIL_WRITE_TIMEOUT_S = 20.0  # how long set_coils() keeps retrying a write the daemon refuses, see there
+COIL_WRITE_RETRY_S = 0.2  # same cadence as the daemon's poll loop (io.connection.poll_interval_ms)
 
 _PLACEHOLDER_SERIALS = {"", "..."}
 
@@ -179,20 +181,23 @@ def io_config() -> IoConfig:
 
 
 @pytest.fixture(scope="session")
-def io_hub_daemon(io_config: IoConfig) -> Iterator[IoHubDaemon | None]:
-    # A daemon may already be running from a prior session (e.g. one that crashed
-    # before teardown); ping() is the one call documented to never raise, so it's the
-    # correct probe for "is anything actually answering" as opposed to "does a stale
-    # socket file exist." Reuse it rather than spawning a second instance, since only
-    # one process may ever hold the stand's serial port at a time. Only resolve/spawn
-    # a binary when we actually need one -- a reused daemon shouldn't require a local
-    # build artifact to exist.
+def io_hub_daemon(io_config: IoConfig, request: pytest.FixtureRequest) -> Iterator[IoHubDaemon | None]:
+    # A daemon is usually already running: `task testbench:up` starts the project's
+    # build of it once for every pytest session of a run (test:runit, test:pytest, a
+    # whole test:matrix) instead of once per session, and one may also linger from a
+    # session that crashed before teardown. ping() is the one call documented to never
+    # raise, so it's the correct probe for "is anything actually answering" as opposed
+    # to "does a stale socket file exist." Reuse it rather than spawning a second
+    # instance, since only one process may ever hold the stand's serial port at a time.
+    # Only resolve/spawn a binary when we actually need one -- a reused daemon shouldn't
+    # require a local build artifact to exist.
     already_up = _ping_once()
 
     daemon = None
     if not already_up:
         daemon = IoHubDaemon(resolve_daemon_binary(), io_config.config_path)
         daemon.start(ping=_ping_once)
+    request.config.stash[_IO_HUB_DAEMON] = daemon
     try:
         yield daemon
     finally:
@@ -221,6 +226,43 @@ def tb_labels(io_config: IoConfig) -> TestbenchLabels:
     return TestbenchLabels.load(io_config.config_path)
 
 
+def set_coils(tb_client: TestbenchClient, tb_labels: TestbenchLabels, assignments: dict) -> None:
+    """Write bench coils ({"LABEL": bool, ...}), waiting out a daemon that refuses the write.
+
+    The one way to write coils from a test -- plc_power and the io/exti/usb_bridge tests
+    all go through here. The daemon answers ping() as soon as its IPC socket is up, which
+    is before its first Modbus poll cycle has reached the stand's I/O, and it refuses
+    set_coils_mask() for as long as its last output write didn't reach the bus
+    (TestbenchRefusedError) -- so the first coil write after a daemon started (by
+    `task testbench:up`, or by io_hub_daemon when none was running) lands on one that is
+    up but not ready yet, and a write that coincides with one failed poll cycle is
+    refused on a perfectly healthy stand. A refused write applies nothing, so it is
+    simply retried. A stand whose link is still down COIL_WRITE_TIMEOUT_S later is broken
+    for the whole session (longer than the daemon's own recovery: it reopens the port
+    after 5 failed cycles of up to 2 x the 1.5s Modbus timeout each), so the run stops
+    with one message carrying the daemon's poll counters -- get_status() is never gated
+    on Modbus health -- rather than timing out once per test."""
+    mask, value = tb_labels.build_coil_request(assignments)
+    deadline = time.monotonic() + COIL_WRITE_TIMEOUT_S
+    while True:
+        try:
+            tb_client.set_coils_mask(mask, value)
+            return
+        except TestbenchRefusedError as e:
+            if time.monotonic() < deadline:
+                time.sleep(COIL_WRITE_RETRY_S)
+                continue
+            try:
+                status = tb_client.get_status()
+            except TestbenchIpcError as unreachable:
+                status = f"unreachable: {unreachable}"
+            pytest.exit(
+                f"testbench daemon refused the coil write {assignments} for {COIL_WRITE_TIMEOUT_S}s: "
+                f"its Modbus output link to the stand's I/O is down ({e}; daemon status: {status})",
+                returncode=1,
+            )
+
+
 @pytest.fixture(scope="module")
 def plc_power(io_config: IoConfig, request: pytest.FixtureRequest) -> Iterator[None]:
     if not io_config.stand:
@@ -233,32 +275,39 @@ def plc_power(io_config: IoConfig, request: pytest.FixtureRequest) -> Iterator[N
     pwr, usb = f"PWR_PLC_{io_config.short}", f"USB_PLC_{io_config.short}"
 
     if not io_config.no_power:
-        mask, value = tb_labels.build_coil_request({pwr: True, usb: True})
-        tb_client.set_coils_mask(mask, value)
+        set_coils(tb_client, tb_labels, {pwr: True, usb: True})
         time.sleep(PLC_BOOT_SETTLE_S)
 
     try:
         yield
     finally:
         if not io_config.no_power:
-            mask, value = tb_labels.build_coil_request({pwr: False, usb: False})
-            tb_client.set_coils_mask(mask, value)
+            set_coils(tb_client, tb_labels, {pwr: False, usb: False})
+
+
+# Set once the first `plc` of a session has flashed PLC_BIN, see the fixture.
+_firmware_flashed = False
 
 
 @pytest.fixture(scope="module")
 def plc(io_config: IoConfig, plc_power: None, request: pytest.FixtureRequest) -> Iterator[PlcRtt]:
-    """RTT to the PLC (flashed with PLC_BIN first when set), ready when its CLI answers '?'.
+    """RTT to the PLC, ready when its CLI answers '?'. Flashed with PLC_BIN when set -- once
+    per session, by the first module that asks: the image doesn't change in between, and
+    every later module still starts from a clean board (plc_power's power cycle, then
+    start_rtt()'s reset), so re-flashing it per module only added its seconds each time.
 
     Works on the HIL stand and with a board on the desk: '?' is answered by every firmware, unlike 'io' which only
     boards with RHS_BSP_IO have."""
+    global _firmware_flashed
     tb_labels = request.getfixturevalue("tb_labels") if io_config.stand else None
     programmer = JLinkProgrammer(serial=io_config.serial)
 
     try:
-        if io_config.bin_path is not None:
+        if io_config.bin_path is not None and not _firmware_flashed:
             assert programmer.flash(str(io_config.bin_path), mcu=io_config.mcu), (
                 f"flashing {io_config.bin_path} to {io_config.mcu} (serial {io_config.serial}) failed"
             )
+            _firmware_flashed = True
 
         assert programmer.start_rtt(mcu=io_config.mcu, reset=True), (
             f"RTT start failed for {io_config.mcu} (serial {io_config.serial})"
@@ -290,7 +339,10 @@ def plc(io_config: IoConfig, plc_power: None, request: pytest.FixtureRequest) ->
     try:
         yield rtt
     finally:
-        if tb_labels is not None:
+        # Ten RTT round trips to clear OUT/KEY: only worth it where the PLC stays
+        # powered after this (desk, or PLC_NO_POWER) -- on a power-switched stand
+        # plc_power's teardown, right after this one, resets every pin anyway.
+        if tb_labels is not None and io_config.no_power:
             for n in _pins_for(tb_labels, io_config.short, "OUT"):
                 try:
                     rtt.set_out(n, False)
@@ -303,3 +355,22 @@ def plc(io_config: IoConfig, plc_power: None, request: pytest.FixtureRequest) ->
                     pass
         programmer.stop_rtt()
         programmer.disconnect_target()
+
+
+# The daemon this session spawned (None when it reused a running one), for the summary hook.
+_IO_HUB_DAEMON = pytest.StashKey()
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_terminal_summary(terminalreporter) -> None:
+    # For a daemon this session spawned: its own log (the temp file is gone by now) is the
+    # only record of *why* it refused coil writes -- failed poll cycles, a dropped serial
+    # port. Printed even for a passing session: a few "ERR" cycles right after start are
+    # what a coil write had to wait out. A daemon started by `task testbench:up` keeps its
+    # own log instead (/tmp/testbench.log, tailed by hil.yml at the end of each job).
+    daemon = terminalreporter.config.stash.get(_IO_HUB_DAEMON, None)
+    if daemon is None or not daemon.problem_lines:
+        return
+    terminalreporter.section("testbench daemon: trouble lines from its log")
+    for line in daemon.problem_lines:
+        terminalreporter.write_line(line)

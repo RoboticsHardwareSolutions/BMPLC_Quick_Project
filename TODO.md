@@ -1,3 +1,10 @@
+- билеберда service / application что это в итоге ? `init_task` starts every task registered with `service()` — `RHS_SERVICES[]` in the generated `applications.c` — then parks in `rhs_thread_scrub()`, reaping threads that have finished.
+
+- ################################ DEPRECATED OPTIONS ###########################
+  Old option names are still accepted, so that a renamed option is not silently ignored - УДалить
+
+
+
 - [ ] Добавить тесты где все briges переключаются по кругу с проверкой работы 
 - [ ] RHS HAL ETH  использует старый GPIO
 - [ ] Провести ревью коментариев после тестов ether usb
@@ -72,4 +79,28 @@ user_tests/unit_test/testbench/unit_test.py::test_on_target_unit_tests PASSED
 - [ ] `set(RHS_TEST_EEPROM OFF)` — для XL выключен и не проверен
 - [ ] Удалить deprecated option из rhs.cmake
 - [ ] Переименовать папки user_apps / apps / user_test / tests
+
+
+
+Коротко: SRAM2 в проекте зарезервирована, но пока фактически не используется — это подготовленная инфраструктура.
+
+Что задумано
+
+На STM32F765 SRAM2 — это отдельный блок 16 КБ по адресу 0x2007C000 (выше основного RAM DTCM+SRAM1, который заканчивается на 0x2007C000). В toolchains/STM32F765ZGTX_FLASH.ld:11-20 он выделен в отдельную memory-область, и там размещаются две секции:
+
+1. .noinit_log — toolchains/STM32F765ZGTX_FLASH.ld:147-159, фиксированные 2 КБ в начале SRAM2. Под буфер crash-лога / лога soft-reset: секция NOLOAD, не входит ни в .data, ни в .bss, поэтому startup её не инициализирует и не обнуляет — содержимое переживает программный сброс (но не снятие питания). Валидность после рестарта предполагается проверять magic-числом в структуре.
+2. .sram2 — toolchains/STM32F765ZGTX_FLASH.ld:161-168, остаток (~14 КБ). Под буферы DMA и USB.
+
+Чтобы второе работало, thirdparty/rhs/hal/rhs_hal_cortex/rhs_hal_cortex.c:23-49 настраивает MPU: регион 7 = вся SRAM2 помечается как non-cacheable (TEX=1, C=0, B=0), и только потом включаются I/D-cache. Cortex-M7 по умолчанию кэширует весь диапазон SRAM, и DMA-буфер в обычном RAM страдал бы от stale-данных (нужны SCB_CleanDCache/InvalidateDCache и выравнивание на 32 байта). SRAM2 выбрана именно потому, что это отдельный блок, выровненный на степень двойки (16 КБ), — ему можно дать свои MPU-атрибуты, не трогая остальной RAM. Плюс она доступна с AHB-шины для DMA/USB (в отличие от DTCM).
+
+Что есть на самом деле
+
+По .map-файлу текущей сборки (cmake-build-debug/bmplc.map:11059-11073):
+
+- .noinit_log — 0x2007c000, размер 0x800, целиком *fill* — ни один объект в неё ничего не кладёт.
+- .sram2 — 0x2007c800, размер 0x0 — пустая.
+
+По всему коду (проект + сабмодуль rhs) нет ни одного __attribute__((section(".sram2"))), .noinit_log, ни обращений к _snoinit_log / _enoinit_log. Используются только _sram2_start в MPU-конфиге. Коммит bdf71d3 "Added sram2 section" (26.04.2026) добавил линкер-секцию и bump rhs с MPU — и на этом всё.
+
+Итого: MPU-регион реально настраивается при каждом старте, но 16 КБ SRAM2 сейчас просто простаивают. Задумка — crash-log, пережидающий reset, и cache-coherent буферы для DMA/USB, — но чтобы это заработало, нужно ещё писать в эти секции (section(".noinit_log") / section(".sram2")) и читать лог по magic-числу после сброса.
 - 

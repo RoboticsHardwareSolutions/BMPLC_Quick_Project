@@ -30,6 +30,19 @@ _CANDIDATE_BINARIES = (
 
 _POLL_INTERVAL_S = 0.1
 
+# Lines of the daemon's own log that tell of trouble: a failed poll cycle prints "ERR" in
+# its status line, a dropped serial device prints "reconnecting", a failed initial read of
+# the coils prints "warning". Everything else is one healthy status line per poll cycle.
+_PROBLEM_LINE_MARKERS = ("ERR", "reconnect", "warning", "failed")
+_PROBLEM_LINES_KEPT = 30
+
+
+def _problem_lines(log: str) -> list[str]:
+    lines = [line for line in log.splitlines() if any(m in line for m in _PROBLEM_LINE_MARKERS)]
+    if len(lines) > _PROBLEM_LINES_KEPT:
+        return lines[:_PROBLEM_LINES_KEPT] + [f"... {len(lines) - _PROBLEM_LINES_KEPT} more"]
+    return lines
+
 
 class IoHubDaemonError(RuntimeError):
     """Raised when the daemon binary can't be found, or fails to come up."""
@@ -69,6 +82,9 @@ class IoHubDaemon:
         self._config_path = config_path
         self._proc: subprocess.Popen | None = None
         self._log_file = None
+        # The trouble lines of the daemon's log, kept by stop(): the log itself dies with
+        # its temp file, and this is the daemon's side of every refused coil write.
+        self.problem_lines: list[str] = []
 
     def start(self, ping, startup_timeout: float = 5.0) -> None:
         """Launch the daemon in foreground mode and wait until `ping()` succeeds.
@@ -130,5 +146,6 @@ class IoHubDaemon:
         finally:
             self._proc = None
             if self._log_file is not None:
+                self.problem_lines = _problem_lines(self._read_log())
                 self._log_file.close()
                 self._log_file = None

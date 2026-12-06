@@ -53,3 +53,11 @@ jobs:
 
       - name: task test:profile
         run: task test:profile PLC_TYPE=${{ matrix.plc_type }} PROFILE=${{ matrix.profile }}
+
+      # The io_hub daemon is started once per job by `task testbench:up` (via test:profile)
+      # and outlives every pytest session in it, so its log is a file on the runner, not
+      # something pytest captures. Daemonized mode logs only state changes (startup, poll
+      # errors/reconnects, shutdown) -- the tail is the whole story of a stand misbehaving.
+      - name: testbench daemon log
+        if: always()
+        run: tail -n 50 /tmp/testbench.log || true

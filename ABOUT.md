@@ -33,7 +33,7 @@ cmake --build .
 - Compiler flags/includes for analysis or IDE setup: `build/compile_commands.json` (or `cmake-build-debug/`).
 
 ### RTT CLI commands
-`?`, `uptime`, `free`, `log`, `reset`, `uid`, `top`, `crash`, `hardfault`, `info`, `can_open` (filter/send CAN frames), `usb` (`usb can|rs232|rs485|rs422|eth|ethernet [bridge|app|both] [baud]`, `usb stop`, `usb state`), `mem_test`, plus all registered device tests.
+`?`, `uptime`, `free`, `log`, `reset`, `uid`, `top`, `crash`, `hardfault`, `info`, `can_open` (filter/send CAN frames), `usb` (`usb can|rs232|rs485|rs422|eth|ethernet [bridge|app|both] [baud]`, `usb stop`, `usb state`), plus all registered device tests.
 
 ## Architecture
 

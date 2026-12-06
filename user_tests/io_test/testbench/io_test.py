@@ -33,6 +33,7 @@ from conftest import (
     DEFAULT_CONFIG_PATH,
     _pins_for,
     _TARGETS,
+    set_coils,
 )
 
 pytestmark = [
@@ -86,10 +87,16 @@ def _wait_for_bit(tb_client, tb_labels, label: str, expected: bool) -> None:
     deadline = time.monotonic() + BIT_POLL_TIMEOUT_S
     last = None
     while time.monotonic() < deadline:
-        bits = tb_client.get_inputs()["bits"]
-        last = tb_labels.decode_inputs(bits)[label]
-        if last == expected:
-            return
+        try:
+            bits = tb_client.get_inputs()["bits"]
+        except testbench_client.TestbenchRefusedError:
+            # One failed input poll cycle on the daemon's side (an RS485 frame glitch is
+            # enough): no trustworthy snapshot this time, the next cycle re-polls anyway.
+            bits = None
+        if bits is not None:
+            last = tb_labels.decode_inputs(bits)[label]
+            if last == expected:
+                return
         time.sleep(BIT_POLL_INTERVAL_S)
     pytest.fail(f"{label} did not reach {expected} within {BIT_POLL_TIMEOUT_S}s (last seen: {last})")
 
@@ -97,18 +104,15 @@ def _wait_for_bit(tb_client, tb_labels, label: str, expected: bool) -> None:
 def test_input(tb_client, tb_labels, plc, io_config, n):
     label = f"PLC_{io_config.short}_IN{n}"
     try:
-        mask, value = tb_labels.build_coil_request({label: True})
-        tb_client.set_coils_mask(mask, value)
+        set_coils(tb_client, tb_labels, {label: True})
         time.sleep(COIL_SETTLE_S)
         assert plc.read_inputs().get(n) is True, f"PLC did not see {label}=HIGH via 'io'"
 
-        mask, value = tb_labels.build_coil_request({label: False})
-        tb_client.set_coils_mask(mask, value)
+        set_coils(tb_client, tb_labels, {label: False})
         time.sleep(COIL_SETTLE_S)
         assert plc.read_inputs().get(n) is False, f"PLC did not see {label}=LOW via 'io'"
     finally:
-        mask, value = tb_labels.build_coil_request({label: False})
-        tb_client.set_coils_mask(mask, value)
+        set_coils(tb_client, tb_labels, {label: False})
 
 
 def test_output(tb_client, tb_labels, plc, io_config, n):
